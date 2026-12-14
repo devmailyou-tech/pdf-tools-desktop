@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+build/
+dist/
+*.spec.bak
+.venv-win/
+*.tar.gz
+smoke*.pdf
+smoke_out/

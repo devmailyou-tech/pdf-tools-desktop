@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pdf-tools-desktop"
+version = "0.1.0"
+description = "Application desktop de gestion PDF complète, 100 % hors ligne"
+readme = "README.md"
+requires-python = ">=3.10"
+dynamic = ["dependencies"]
+
+[project.gui-scripts]
+pdf-tools-desktop = "pdf_tools.ui.app:main"
+
+[project.scripts]
+pdf-tools-cli = "pdf_tools.cli:main"
+
+[tool.setuptools.dynamic]
+dependencies = { file = ["requirements.txt"] }
+
+[tool.setuptools.packages.find]
+include = ["pdf_tools*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning", "ignore::FutureWarning"]

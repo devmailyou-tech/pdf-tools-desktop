@@ -1,0 +1,232 @@
+"""F. OCR et extraction : OCR, images, tableaux, recherche, métadonnées."""
+from __future__ import annotations
+
+import csv
+import json
+import os
+import shutil
+from datetime import datetime
+from pathlib import Path
+
+import pymupdf
+
+from ..pages import parse_pages
+from ..pdfio import COPY, open_pdf, render_page, save_pdf
+from ..tool import EXTRACT, Param, ToolError, tool
+from .convert import extract_tables, write_xlsx
+from .organize import PAGES_HELP
+
+OCR_LANGS = {"Français": "fra", "Anglais": "eng", "Français + Anglais": "fra+eng",
+             "Arabe": "ara", "Français + Arabe": "fra+ara", "Espagnol": "spa", "Allemand": "deu"}
+
+
+def tessdata_dir() -> str | None:
+    """Localise les données Tesseract installées sur le poste (OCR 100 % local)."""
+    env = os.environ.get("TESSDATA_PREFIX")
+    if env and Path(env).exists():
+        return env
+    try:
+        found = pymupdf.get_tessdata()
+        if found:
+            return found
+    except Exception:
+        pass
+    candidates = [r"C:\Program Files\Tesseract-OCR\tessdata", "/usr/share/tesseract-ocr/5/tessdata",
+                  "/usr/share/tesseract-ocr/4.00/tessdata", "/usr/share/tessdata",
+                  "/opt/homebrew/share/tessdata", "/usr/local/share/tessdata"]
+    return next((c for c in candidates if Path(c).exists()), None)
+
+
+def _require_tesseract(lang: str) -> str:
+    tessdata = tessdata_dir()
+    if not tessdata:
+        raise ToolError("L'OCR nécessite Tesseract (gratuit, hors ligne). Installez-le puis relancez : "
+                        "Windows : github.com/UB-Mannheim/tesseract ; macOS : brew install tesseract ; "
+                        "Linux : apt install tesseract-ocr tesseract-ocr-fra.")
+    missing = [code for code in lang.split("+") if not (Path(tessdata) / f"{code}.traineddata").exists()]
+    if missing:
+        raise ToolError(f"Langue(s) OCR non installée(s) : {', '.join(missing)} (dossier {tessdata}).")
+    return tessdata
+
+
+@tool("ocr", "OCR : rendre un PDF scanné consultable", EXTRACT,
+      "Reconnaît le texte des pages numérisées et ajoute une couche de texte invisible : "
+      "le PDF devient consultable, sélectionnable et copiable. Traitement local via Tesseract.",
+      params=[
+          Param("language", "Langue du document", "choice", "Français", choices=tuple(OCR_LANGS)),
+          Param("dpi", "Résolution d'analyse (DPI)", "int", 300, minimum=150, maximum=600),
+          Param("skip_text_pages", "Ignorer les pages contenant déjà du texte", "bool", True),
+          Param("pages", "Pages", "pages", "", help=PAGES_HELP),
+      ])
+def ocr(ctx, inputs, language, dpi, skip_text_pages, pages):
+    lang = OCR_LANGS[language]
+    tessdata = _require_tesseract(lang)
+    src = inputs[0]
+    out = pymupdf.open()
+    with open_pdf(src) as doc:
+        targets = set(parse_pages(pages, doc.page_count))
+        for i in range(doc.page_count):
+            ctx.step(i, doc.page_count, f"OCR page {i + 1}/{doc.page_count}")
+            page = doc[i]
+            if i not in targets or (skip_text_pages and page.get_text().strip()):
+                out.insert_pdf(doc, from_page=i, to_page=i)
+                continue
+            pix = render_page(page, dpi)
+            ocr_pdf = pymupdf.open("pdf", pix.pdfocr_tobytes(language=lang, tessdata=tessdata))
+            # On conserve les dimensions d'origine de la page.
+            new_page = out.new_page(width=page.rect.width, height=page.rect.height)
+            new_page.show_pdf_page(new_page.rect, ocr_pdf, 0)
+            ocr_pdf.close()
+        target = ctx.output_path(src, "ocr")
+        save_pdf(out, target)
+        out.close()
+    return [target]
+
+
+@tool("extract_images", "Extraire les images", EXTRACT,
+      "Enregistre toutes les images intégrées au PDF dans leur format d'origine.",
+      params=[
+          Param("min_size", "Taille minimale (pixels)", "int", 32, minimum=1,
+                help="Ignore les petites images (puces, icônes)."),
+          Param("pages", "Pages", "pages", "", help=PAGES_HELP),
+      ])
+def extract_images(ctx, inputs, min_size, pages):
+    src = inputs[0]
+    outputs, seen = [], set()
+    with open_pdf(src, need=COPY) as doc:
+        folder = ctx.output_subdir(src, "images_extraites")
+        targets = parse_pages(pages, doc.page_count)
+        for i, p in enumerate(targets):
+            ctx.step(i, len(targets), f"Page {p + 1}")
+            for img in doc[p].get_images(full=True):
+                xref = img[0]
+                if xref in seen:
+                    continue
+                seen.add(xref)
+                try:
+                    info = doc.extract_image(xref)
+                except Exception:
+                    ctx.warn(f"Image {xref} (page {p + 1}) illisible : ignorée.")
+                    continue
+                if not info or min(info["width"], info["height"]) < min_size:
+                    continue
+                if info.get("smask"):  # image avec transparence : on recompose en PNG
+                    pix = pymupdf.Pixmap(doc, xref)
+                    try:
+                        pix = pymupdf.Pixmap(pix, pymupdf.Pixmap(doc, info["smask"]))
+                    except Exception:
+                        pass
+                    target = folder / f"page{p + 1:03d}_img{xref}.png"
+                    pix.save(str(target))
+                else:
+                    target = folder / f"page{p + 1:03d}_img{xref}.{info['ext']}"
+                    target.write_bytes(info["image"])
+                outputs.append(target)
+    if not outputs:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise ToolError("Aucune image trouvée dans les pages sélectionnées.")
+    return outputs
+
+
+@tool("extract_tables", "Extraire les tableaux", EXTRACT,
+      "Détecte les tableaux et les exporte en Excel (une feuille par tableau) ou en CSV.",
+      params=[
+          Param("fmt", "Format", "choice", "Excel (.xlsx)", choices=("Excel (.xlsx)", "CSV")),
+          Param("pages", "Pages", "pages", "", help=PAGES_HELP),
+      ])
+def extract_tables_tool(ctx, inputs, fmt, pages):
+    src = inputs[0]
+    with open_pdf(src, need=COPY) as doc:
+        ctx.progress(0.2, "Détection des tableaux…")
+        tables = extract_tables(doc, parse_pages(pages, doc.page_count))
+    if not tables:
+        raise ToolError("Aucun tableau détecté. Pour un document scanné, lancez d'abord l'OCR.")
+    if fmt.startswith("Excel"):
+        target = ctx.output_path(src, "tableaux", ".xlsx")
+        write_xlsx(target, [(f"Page {p} - T{i}", rows) for i, (p, rows) in enumerate(tables, 1)])
+        return [target]
+    folder = ctx.output_subdir(src, "tableaux")
+    outputs = []
+    for i, (p, rows) in enumerate(tables, 1):
+        target = folder / f"page{p:03d}_tableau{i}.csv"
+        with open(target, "w", newline="", encoding="utf-8-sig") as f:
+            csv.writer(f, delimiter=";").writerows(rows)
+        outputs.append(target)
+    return outputs
+
+
+def search_document(doc: pymupdf.Document, query: str, *, case_sensitive: bool = False,
+                    whole_word: bool = False) -> list[dict]:
+    """Recherche plein texte ; renvoie page, rectangles et extrait de contexte."""
+    hits = []
+    q = query if case_sensitive else query.lower()
+    for page in doc:
+        rects = page.search_for(query)
+        if not rects:
+            continue
+        for r in rects:
+            line_rect = pymupdf.Rect(page.rect.x0, r.y0 - 1, page.rect.x1, r.y1 + 1)
+            context = " ".join(page.get_textbox(line_rect).split())
+            text = context if case_sensitive else context.lower()
+            if case_sensitive and query not in context:
+                continue
+            if whole_word:
+                import re
+                if not re.search(rf"(?<!\w){re.escape(q)}(?!\w)", text):
+                    continue
+            hits.append({"page": page.number + 1, "rect": tuple(round(v, 1) for v in r), "context": context})
+    return hits
+
+
+@tool("search_pdf", "Rechercher dans le PDF", EXTRACT,
+      "Recherche un texte dans un ou plusieurs PDF et produit un rapport des occurrences (page et contexte).",
+      input_mode="multi",
+      params=[
+          Param("query", "Texte recherché", required=True),
+          Param("case_sensitive", "Respecter la casse", "bool", False),
+          Param("whole_word", "Mot entier", "bool", False),
+      ])
+def search_pdf(ctx, inputs, query, case_sensitive, whole_word):
+    lines = [f"Recherche : « {query} »  —  {datetime.now():%d/%m/%Y %H:%M}", ""]
+    total = 0
+    for i, path in enumerate(inputs):
+        ctx.step(i, len(inputs), f"Recherche dans {path.name}")
+        with open_pdf(path, need=None) as doc:
+            hits = search_document(doc, query, case_sensitive=case_sensitive, whole_word=whole_word)
+        total += len(hits)
+        lines.append(f"■ {path.name} : {len(hits)} occurrence(s)")
+        lines += [f"    p.{h['page']:>4} │ {h['context']}" for h in hits]
+        lines.append("")
+    lines.insert(1, f"Total : {total} occurrence(s) dans {len(inputs)} fichier(s)")
+    target = ctx.output_path(inputs[0] if len(inputs) == 1 else Path("recherche"), "recherche", ".txt")
+    target.write_text("\n".join(lines), encoding="utf-8")
+    ctx.progress(1.0, f"{total} occurrence(s)")
+    return [target]
+
+
+def document_info(path: Path) -> dict:
+    with open_pdf(path, need=None) as doc:
+        first = doc[0].rect if doc.page_count else pymupdf.Rect()
+        return {
+            "fichier": path.name,
+            "chemin": str(path.resolve()),
+            "taille_octets": path.stat().st_size,
+            "pages": doc.page_count,
+            "format_premiere_page_pt": [round(first.width, 1), round(first.height, 1)],
+            "version_pdf": doc.metadata.get("format", ""),
+            "chiffre": doc.is_encrypted,
+            "metadonnees": {k: v for k, v in (doc.metadata or {}).items() if k not in ("format", "encryption")},
+            "formulaire": bool(doc.is_form_pdf),
+            "signets": len(doc.get_toc()),
+            "pieces_jointes": doc.embfile_names(),
+            "contient_du_texte": any(page.get_text().strip() for page in doc),
+        }
+
+
+@tool("extract_metadata", "Extraire les métadonnées", EXTRACT,
+      "Exporte les informations du document (auteur, dates, pages, version…) en JSON.")
+def extract_metadata(ctx, inputs):
+    src = inputs[0]
+    target = ctx.output_path(src, "infos", ".json")
+    target.write_text(json.dumps(document_info(src), ensure_ascii=False, indent=2), encoding="utf-8")
+    return [target]

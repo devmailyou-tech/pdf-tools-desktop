@@ -1,0 +1,91 @@
+# Compile PDF Tools Desktop pour Windows sur une vraie machine Windows (GitHub Actions).
+# Résultat : onglet « Actions » > dernière exécution > Artifacts :
+#   - PDF-Tools-Desktop-Setup   : installateur Windows (setup .exe)
+#   - PDF-Tools-Desktop-Portable : version portable (.zip, sans installation)
+# Pousser un tag « v0.1.0 » publie aussi ces fichiers dans une Release GitHub.
+name: Build Windows
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      QT_QPA_PLATFORM: offscreen
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Installer les dépendances
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: Tests (sous Windows)
+        run: pytest -q -p no:cacheprovider
+
+      - name: Construire l'exécutable
+        run: python packaging/build.py
+
+      - name: Vérifier l'exécutable
+        shell: pwsh
+        run: |
+          $exe = "dist\PDF Tools Desktop\PDF Tools Desktop.exe"
+          if (-not (Test-Path $exe)) { throw "Exécutable introuvable" }
+          # Test fonctionnel du binaire : création d'un PDF puis rotation via le mode ligne de commande
+          python -c "import pymupdf; d=pymupdf.open(); d.new_page().insert_text((72,72),'test'); d.save('smoke.pdf')"
+          $p = Start-Process -FilePath $exe -ArgumentList '--cli','run','rotate','smoke.pdf','-o','smoke_out' -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0) { throw "L'exécutable a échoué (code $($p.ExitCode))" }
+          if (-not (Test-Path "smoke_out\smoke_rotation90.pdf")) { throw "Aucun fichier produit" }
+          Write-Host "Exécutable OK"
+
+      - name: Version
+        id: ver
+        shell: pwsh
+        run: |
+          $v = python -c "import pdf_tools; print(pdf_tools.__version__)"
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      - name: Installateur (Inno Setup)
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) { choco install innosetup -y --no-progress }
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          & $iscc "/DAppVersion=${{ steps.ver.outputs.version }}" packaging\installer.iss
+
+      - name: Version portable (.zip)
+        shell: pwsh
+        run: Compress-Archive -Path "dist\PDF Tools Desktop" -DestinationPath "dist\PDF-Tools-Desktop-Portable-${{ steps.ver.outputs.version }}.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PDF-Tools-Desktop-Setup
+          path: dist/PDF-Tools-Desktop-Setup-*.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PDF-Tools-Desktop-Portable
+          path: dist/PDF-Tools-Desktop-Portable-*.zip
+
+      - name: Publier la Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/PDF-Tools-Desktop-Setup-*.exe
+            dist/PDF-Tools-Desktop-Portable-*.zip
