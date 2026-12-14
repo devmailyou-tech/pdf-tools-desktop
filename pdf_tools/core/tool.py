@@ -148,10 +148,9 @@ class Tool:
         failures: list[str] = []
         for i, path in enumerate(inputs):
             if total > 1:
-                parent_progress = ctx.progress
                 sub = ToolContext(
                     output_dir,
-                    progress=lambda f, m, i=i: parent_progress((i + f) / total, f"[{i + 1}/{total}] {m}"),
+                    progress=lambda f, m, i=i, up=ctx.progress: up((i + f) / total, f"[{i + 1}/{total}] {m}"),
                     is_cancelled=ctx.is_cancelled,
                     warnings=ctx.warnings,
                 )

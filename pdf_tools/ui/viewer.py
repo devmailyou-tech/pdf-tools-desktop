@@ -4,12 +4,12 @@ from __future__ import annotations
 from pathlib import Path
 
 import pymupdf
-from . import dialogs  # noqa: E402
+from . import dialogs
+from .icons import icon, page_icon
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QImage, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtWidgets import (
-    QComboBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
-    QPushButton, QScrollArea, QSpinBox, QSplitter, QTabWidget, QToolButton, QVBoxLayout, QWidget,
+    QComboBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton, QScrollArea, QSpinBox, QSplitter, QTabWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
 ZOOMS = ["Ajuster à la largeur", "Page entière", "50 %", "75 %", "100 %", "125 %", "150 %", "200 %", "300 %"]
@@ -29,6 +29,7 @@ def page_to_qimage(page: pymupdf.Page, zoom: float) -> QImage:
 
 class PdfViewer(QWidget):
     tools_requested = Signal(str)  # chemin du fichier
+    edit_requested = Signal(str)
 
     def __init__(self, path: Path, password: str | None = None) -> None:
         super().__init__()
@@ -43,8 +44,8 @@ class PdfViewer(QWidget):
 
         # --- Barre d'outils ---
         bar = QHBoxLayout()
-        self.prev_btn = self._btn("◀", "Page précédente (PgUp)", lambda: self.go(self.current - 1))
-        self.next_btn = self._btn("▶", "Page suivante (PgDown)", lambda: self.go(self.current + 1))
+        self.prev_btn = self._btn("prev", "Page précédente (PgUp)", lambda: self.go(self.current - 1))
+        self.next_btn = self._btn("next", "Page suivante (PgDown)", lambda: self.go(self.current + 1))
         self.page_spin = QSpinBox()
         self.page_spin.setRange(1, max(1, self.doc.page_count))
         self.page_spin.valueChanged.connect(lambda v: self.go(v - 1))
@@ -52,13 +53,17 @@ class PdfViewer(QWidget):
         self.zoom_combo = QComboBox()
         self.zoom_combo.addItems(ZOOMS)
         self.zoom_combo.currentIndexChanged.connect(lambda _: self.render())
-        zoom_out = self._btn("−", "Zoom arrière (Ctrl+-)", lambda: self._step_zoom(-1))
-        zoom_in = self._btn("+", "Zoom avant (Ctrl++)", lambda: self._step_zoom(1))
-        rotate = self._btn("⟳", "Faire pivoter l'affichage", self._rotate_view)
-        copy = self._btn("Copier le texte", "Copie le texte de la page courante", self._copy_text)
+        zoom_out = self._btn("zoom_out", "Zoom arrière (Ctrl+-)", lambda: self._step_zoom(-1))
+        zoom_in = self._btn("zoom_in", "Zoom avant (Ctrl++)", lambda: self._step_zoom(1))
+        rotate = self._btn("rotate", "Faire pivoter l'affichage", self._rotate_view)
+        copy = self._btn("copy", "Copie le texte de la page courante", self._copy_text, "Copier le texte")
         tools = QPushButton("Outils pour ce PDF…")
-        tools.setObjectName("Primary")
         tools.clicked.connect(lambda: self.tools_requested.emit(str(self.path)))
+        edit = QPushButton("Modifier")
+        edit.setIcon(icon("editor", "#FFFFFF", 16))
+        edit.setObjectName("Primary")
+        edit.setToolTip("Ajouter du texte, des images ou masquer une zone dans l'éditeur intégré")
+        edit.clicked.connect(lambda: self.edit_requested.emit(str(self.path)))
         self.search_edit = QLineEdit()
         self.search_edit.setPlaceholderText("Rechercher dans le document…")
         self.search_edit.setClearButtonEnabled(True)
@@ -70,10 +75,11 @@ class PdfViewer(QWidget):
             bar.addWidget(w)
         bar.addStretch()
         bar.addWidget(self.search_edit)
-        bar.addWidget(self._btn("↑", "Résultat précédent", lambda: self._next_hit(-1)))
-        bar.addWidget(self._btn("↓", "Résultat suivant (Entrée)", lambda: self._next_hit(1)))
+        bar.addWidget(self._btn("up", "Résultat précédent", lambda: self._next_hit(-1)))
+        bar.addWidget(self._btn("down", "Résultat suivant (Entrée)", lambda: self._next_hit(1)))
         bar.addWidget(self.search_info)
         bar.addWidget(tools)
+        bar.addWidget(edit)
 
         # --- Miniatures + page ---
         self.thumbs = QListWidget()
@@ -84,6 +90,7 @@ class PdfViewer(QWidget):
         self.thumbs.setSpacing(6)
         self.thumbs.setMovement(QListWidget.Static)
         self.thumbs.setFixedWidth(150)
+        self.thumbs.setObjectName("Thumbs")
         self.thumbs.currentRowChanged.connect(lambda r: r >= 0 and self.go(r))
         for i in range(self.doc.page_count):
             item = QListWidgetItem(str(i + 1))
@@ -96,16 +103,18 @@ class PdfViewer(QWidget):
 
         self.page_label = QLabel()
         self.page_label.setAlignment(Qt.AlignCenter)
+        self.page_label.setStyleSheet("background: transparent; padding: 10px;")
         self.scroll = QScrollArea()
         self.scroll.setWidget(self.page_label)
         self.scroll.setWidgetResizable(True)
         self.scroll.setAlignment(Qt.AlignCenter)
-        self.scroll.setStyleSheet("QScrollArea { background:#E4E6EB; border:none; }")
+        self.scroll.setObjectName("PageArea")
 
         splitter = QSplitter()
         splitter.addWidget(self.thumbs)
         splitter.addWidget(self.scroll)
         splitter.setStretchFactor(1, 1)
+        splitter.setSizes([150, 10_000])  # miniatures à largeur fixe : tout le reste pour la page
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
@@ -120,9 +129,12 @@ class PdfViewer(QWidget):
             QShortcut(keys, self, activated=slot)
         QTimer.singleShot(0, lambda: self.go(0, force=True))
 
-    def _btn(self, text, tip, slot) -> QToolButton:
+    def _btn(self, icon_name, tip, slot, text: str | None = None) -> QToolButton:
         b = QToolButton()
-        b.setText(text)
+        b.setIcon(icon(icon_name))
+        if text:
+            b.setText(text)
+            b.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         b.setToolTip(tip)
         b.clicked.connect(slot)
         return b
@@ -169,7 +181,7 @@ class PdfViewer(QWidget):
         hits = [r for p, r in self.hits if p == self.current]
         if hits:
             painter = QPainter(img)
-            for i, r in enumerate(hits):
+            for r in hits:
                 active = self.hit_index >= 0 and self.hits[self.hit_index] == (self.current, r)
                 color = QColor(255, 120, 0, 110) if active else QColor(255, 230, 0, 100)
                 vr = r * page.rotation_matrix * (zoom * dpr)
@@ -189,7 +201,7 @@ class PdfViewer(QWidget):
         i = self._thumb_next
         page = self.doc[i]
         img = page_to_qimage(page, 140 / max(page.rect.width, page.rect.height))
-        self.thumbs.item(i).setIcon(QPixmap.fromImage(img))
+        self.thumbs.item(i).setIcon(page_icon(QPixmap.fromImage(img)))
         self._thumb_next += 1
 
     def _step_zoom(self, delta: int) -> None:
@@ -250,6 +262,7 @@ class PdfViewer(QWidget):
 
 class ViewerPage(QWidget):
     tools_requested = Signal(str)
+    edit_requested = Signal(str)
 
     def __init__(self) -> None:
         super().__init__()
@@ -287,6 +300,7 @@ class ViewerPage(QWidget):
                 dialogs.warning(self, "Ouverture impossible", f"{path.name} : {exc}")
                 return False
         viewer.tools_requested.connect(self.tools_requested)
+        viewer.edit_requested.connect(self.edit_requested)
         self.tabs.addTab(viewer, path.name)
         self.tabs.setTabToolTip(self.tabs.count() - 1, str(path))
         self.tabs.setCurrentWidget(viewer)
@@ -296,6 +310,16 @@ class ViewerPage(QWidget):
     def current_path(self) -> Path | None:
         w = self.tabs.currentWidget()
         return w.path if w else None
+
+    def release(self, path: Path | str) -> bool:
+        """Ferme les onglets affichant `path` (avant que le fichier soit remplacé). Renvoie True s'il y en avait."""
+        target = Path(path).resolve()
+        found = False
+        for i in reversed(range(self.tabs.count())):
+            if self.tabs.widget(i).path.resolve() == target:
+                self.close_tab(i)
+                found = True
+        return found
 
     def close_tab(self, index: int) -> None:
         w = self.tabs.widget(index)

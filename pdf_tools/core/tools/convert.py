@@ -293,7 +293,11 @@ def office_to_pdf_file(src: Path, output_dir: Path, timeout: int = 180) -> Path:
         cmd = [soffice, f"-env:UserInstallation={profile.as_uri()}", "--headless", "--norestore",
                "--nolockcheck", "--convert-to", "pdf", "--outdir", tmp, str(Path(src).resolve())]
         try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+            # errors="replace" : les messages de LibreOffice ne sont pas toujours en UTF-8 sous Windows ;
+            # CREATE_NO_WINDOW : pas de console qui clignote dans l'application compilée.
+            proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                  timeout=timeout, check=False,
+                                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except subprocess.TimeoutExpired:
             raise ToolError(f"La conversion de {src.name} a dépassé {timeout} s.") from None
         produced = Path(tmp) / f"{src.stem}.pdf"

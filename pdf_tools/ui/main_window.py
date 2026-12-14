@@ -3,10 +3,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import QSize, Qt, QUrl
 from PySide6.QtGui import QAction, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (
-    QFileDialog, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QListWidget, QMainWindow, QMessageBox,
+    QFileDialog, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QListWidget, QListWidgetItem, QMainWindow,
+    QMessageBox,
     QProgressDialog, QPushButton, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -15,14 +16,18 @@ from ..config import default_output_dir
 from . import dialogs
 from ..core import registry
 from ..services.library import Library
+from .editor import EditorPage
+from .external_editor import choose_editor, set_builtin_handler
+from .icons import icon
 from .library_page import LibraryPage
 from .tool_dialog import ToolDialog
 from .tools_page import ToolsPage
 from .viewer import ViewerPage
 from .workers import FunctionWorker
 
-NAV = [("library", "📚  Bibliothèque"), ("recent", "🕘  Récents"), ("favorites", "★  Favoris"),
-       ("viewer", "📄  Lecteur"), ("tools", "🧰  Outils PDF"), ("history", "📜  Historique")]
+NAV = [("library", "Bibliothèque", "library"), ("recent", "Récents", "recent"),
+       ("favorites", "Favoris", "favorite"), ("viewer", "Lecteur", "viewer"), ("editor", "Éditeur", "editor"),
+       ("tools", "Outils PDF", "tools"), ("history", "Historique", "history")]
 
 
 class HistoryPage(QWidget):
@@ -89,27 +94,53 @@ class MainWindow(QMainWindow):
         # --- Barre latérale ---
         sidebar = QWidget()
         sidebar.setObjectName("Sidebar")
-        sidebar.setFixedWidth(210)
+        sidebar.setFixedWidth(224)
         sl = QVBoxLayout(sidebar)
         sl.setContentsMargins(0, 0, 0, 12)
+        brand = QHBoxLayout()
+        brand.setContentsMargins(18, 20, 16, 18)
+        brand.setSpacing(10)
+        logo = QLabel("PDF")
+        logo.setObjectName("Logo")
+        logo.setAlignment(Qt.AlignCenter)
+        logo.setFixedSize(38, 38)
+        names = QVBoxLayout()
+        names.setSpacing(0)
         app_title = QLabel("PDF Tools")
         app_title.setObjectName("AppTitle")
-        subtitle = QLabel(f"Desktop · v{__version__} · 100 % hors ligne")
+        subtitle = QLabel(f"Desktop · v{__version__}")
         subtitle.setObjectName("AppSubtitle")
+        names.addWidget(app_title)
+        names.addWidget(subtitle)
+        brand.addWidget(logo)
+        brand.addLayout(names)
+        brand.addStretch()
+        open_btn = QPushButton("Ouvrir un PDF")
+        open_btn.setIcon(icon("add", "#FFFFFF", 16))
+        open_btn.setObjectName("SidebarAction")
+        open_btn.setCursor(Qt.PointingHandCursor)
+        open_btn.clicked.connect(self.open_file)
         self.nav = QListWidget()
-        for _, label in NAV:
-            self.nav.addItem(label)
-        sl.addWidget(app_title)
-        sl.addWidget(subtitle)
+        self.nav.setCursor(Qt.PointingHandCursor)
+        self.nav.setIconSize(QSize(18, 18))
+        for _, label, icon_name in NAV:
+            self.nav.addItem(QListWidgetItem(icon(icon_name, "#AEB4C2", selected="#FFFFFF"), label))
+        footer = QLabel("100 % hors ligne · vos fichiers\nne quittent jamais votre ordinateur")
+        footer.setObjectName("SidebarFooter")
+        sl.addLayout(brand)
+        sl.addWidget(open_btn)
+        sl.addSpacing(10)
         sl.addWidget(self.nav, 1)
+        sl.addWidget(footer)
 
         # --- Pages ---
         self.library_page = LibraryPage(library)
         self.viewer_page = ViewerPage()
+        self.editor_page = EditorPage()
         self.tools_page = ToolsPage()
         self.history_page = HistoryPage(library)
         self.stack = QStackedWidget()
-        for w in (self.library_page, self.viewer_page, self.tools_page, self.history_page):
+        for w in (self.library_page, self.viewer_page, self.editor_page, self.tools_page, self.history_page):
             self.stack.addWidget(w)
 
         central = QWidget()
@@ -130,6 +161,13 @@ class MainWindow(QMainWindow):
         self.library_page.status.connect(lambda m: self.statusBar().showMessage(m, 5000))
         self.tools_page.tool_requested.connect(lambda tid: self.open_tool(tid, self._context_files()))
         self.viewer_page.tools_requested.connect(self._tools_for_file)
+        self.viewer_page.edit_requested.connect(self.edit_in_editor)
+        self.library_page.edit_requested.connect(self.edit_in_editor)
+        self.editor_page.open_requested.connect(self.edit_file)
+        self.editor_page.about_to_write.connect(self._before_editor_write)
+        self.editor_page.saved.connect(self._editor_saved)
+        set_builtin_handler(self.edit_in_editor)
+        self._reopen_in_viewer: str | None = None
 
         self._build_menus()
         self.statusBar().showMessage(f"{library.repo.count()} document(s) dans la bibliothèque")
@@ -143,10 +181,13 @@ class MainWindow(QMainWindow):
             ("Importer des PDF…", "Ctrl+I", self.import_files),
             ("Importer un dossier…", "Ctrl+Shift+I", self.import_folder),
             ("Créer un PDF vierge…", QKeySequence.New, self.create_pdf),
+            ("Modifier un PDF…", "Ctrl+E", self.edit_file),
             (None, None, None),
             ("Exporter le catalogue…", None, self.export_catalog),
             ("Importer un catalogue…", None, self.import_catalog),
             ("Vérifier les fichiers introuvables", None, self.check_missing),
+            (None, None, None),
+            ("Choisir l'éditeur PDF…", None, lambda: choose_editor(self.library.repo, self)),
             (None, None, None),
             ("Quitter", QKeySequence.Quit, self.close),
         ):
@@ -183,6 +224,8 @@ class MainWindow(QMainWindow):
             self.stack.setCurrentWidget(self.library_page)
         elif key == "viewer":
             self.stack.setCurrentWidget(self.viewer_page)
+        elif key == "editor":
+            self.stack.setCurrentWidget(self.editor_page)
         elif key == "tools":
             self.stack.setCurrentWidget(self.tools_page)
         elif key == "history":
@@ -190,18 +233,51 @@ class MainWindow(QMainWindow):
             self.stack.setCurrentWidget(self.history_page)
 
     def _select_nav(self, key: str) -> None:
-        self.nav.setCurrentRow([k for k, _ in NAV].index(key))
+        self.nav.setCurrentRow([k for k, *_ in NAV].index(key))
 
     def _context_files(self) -> list[str]:
         """Fichiers proposés par défaut à un outil : sélection de la bibliothèque ou document affiché."""
         if self.stack.currentWidget() is self.viewer_page and self.viewer_page.current_path():
             return [str(self.viewer_page.current_path())]
+        if self.stack.currentWidget() is self.editor_page and self.editor_page.path:
+            return [str(self.editor_page.path)]
         return [d.path for d in self.library_page.selected_docs()]
 
     # --- Ouverture / outils ---
     def open_in_viewer(self, path: str) -> None:
         if self.viewer_page.open(path):
             self._select_nav("viewer")
+
+    # --- Éditeur intégré ---
+    def edit_in_editor(self, path) -> bool:
+        if self.editor_page.load(path):
+            self._select_nav("editor")
+            return True
+        return False
+
+    def edit_file(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Modifier un PDF", "", "PDF (*.pdf)")
+        if path:
+            self.edit_in_editor(path)
+
+    def _before_editor_write(self, path: str) -> None:
+        # Le lecteur garde le fichier ouvert : on le libère pour que Windows autorise son remplacement.
+        self._reopen_in_viewer = path if self.viewer_page.release(path) else None
+
+    def _editor_saved(self, path: str) -> None:
+        self._import_outputs([path])
+        if self._reopen_in_viewer:
+            self.viewer_page.open(path)
+            self._reopen_in_viewer = None
+        self.statusBar().showMessage(f"Enregistré : {path}", 6000)
+
+    def closeEvent(self, event) -> None:
+        if not self.editor_page.confirm_discard():
+            event.ignore()
+            return
+        set_builtin_handler(None)
+        self.editor_page.close_document()
+        super().closeEvent(event)
 
     def open_file(self) -> None:
         paths, _ = QFileDialog.getOpenFileNames(self, "Ouvrir un PDF", "", "PDF (*.pdf)")

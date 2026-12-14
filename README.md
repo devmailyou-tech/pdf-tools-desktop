@@ -67,6 +67,19 @@ python -m pdf_tools.cli run merge a.pdf b.pdf -o sortie -p output_name=dossier_c
 | **F. OCR et extraction** | OCR (PDF scanné rendu consultable) · Extraire images, tableaux (Excel/CSV), métadonnées (JSON) · Rechercher dans un ou plusieurs PDF |
 | **G. Gestion documentaire** | Importer (fichiers, dossiers, glisser-déposer) · Créer · Ouvrir (lecteur intégré) · Renommer · Copier · Supprimer (catalogue ou corbeille) · Recherche plein texte dans le contenu · Filtres · Récents · Favoris · Tags · Catégories · Notes · Import/export du catalogue · Historique des opérations |
 
+### Éditeur intégré
+
+Menu **Éditeur** (ou clic droit sur un document › « Modifier dans l'éditeur intégré », ou bouton **Modifier** du
+lecteur) : on voit la page et on y pose à la souris du **texte** (police, taille, gras, italique, couleur ; accents,
+symboles comme € et écritures arabe ou cyrillique pris en charge), des **images**, des **cadres** et des **caches**
+blancs pour masquer une zone. Les éléments se déplacent et se redimensionnent ; Ctrl+Z annule. Le premier
+enregistrement crée une copie (`_modifie.pdf`) sans toucher à l'original ; Ctrl+S met ensuite cette copie à jour.
+Les pages pivotées sont gérées. Un masque blanc couvre visuellement une zone sans supprimer le texte en dessous :
+pour effacer définitivement une information, utilisez l'outil **Caviarder**.
+
+Après chaque traitement, la case « Modifier le PDF produit dans l'éditeur à la fin » ouvre le résultat dans l'éditeur
+choisi (Fichier › Choisir l'éditeur PDF : éditeur intégré, application par défaut ou autre programme).
+
 Chaque outil accepte plusieurs fichiers : en mode lot, il traite chaque fichier tour à tour. Les fichiers produits
 peuvent être ajoutés automatiquement à la bibliothèque. Les traitements tournent en arrière-plan et peuvent être annulés.
 
@@ -107,10 +120,11 @@ pdf_tools/
 │   ├── tool.py           # Tool, Param, registre, contexte (progression, annulation), mode lot
 │   ├── pages.py          # Analyse des plages de pages
 │   ├── pdfio.py          # Ouverture et enregistrement sûrs
+│   ├── editor.py         # Application des éléments posés dans l'éditeur intégré
 │   └── tools/            # Un module par catégorie : organize, edit, convert, optimize, security, extract
 ├── data/                 # SQLite : schéma, migrations, dépôt (repository)
 ├── services/library.py   # Bibliothèque : fichiers ↔ catalogue
-├── ui/                   # PySide6 : fenêtre, bibliothèque, lecteur, outils, dialogue générique
+├── ui/                   # PySide6 : fenêtre, bibliothèque, lecteur, éditeur, outils, dialogue générique
 └── cli.py                # Ligne de commande
 ```
 
@@ -139,7 +153,7 @@ Sans ces logiciels, les outils concernés affichent un message expliquant commen
 
 ```bash
 pip install -r requirements-dev.txt
-pytest          # 187 tests : outils, sécurité, robustesse, base de données, CLI, interface
+pytest          # 199 tests : outils, sécurité, robustesse, base de données, CLI, interface
 ```
 
 ## Sécurité
@@ -152,9 +166,9 @@ Un audit de sécurité et de fonctionnement a été réalisé : voir [docs/AUDIT
 - les contenus non fiables sont échappés dans l'interface.
 
 ## Limites actuelles et feuille de route
-- **Édition directe du texte existant** (de type traitement de texte) : l'outil actuel ajoute du texte, des images
-  et des annotations. Un éditeur interactif dans le lecteur (sélection à la souris, déplacement des éléments) est la
-  prochaine étape.
+- **Édition directe du texte existant** (de type traitement de texte) : l'éditeur intégré ajoute du texte, des
+  images, des cadres et des caches. Il ne modifie pas encore le texte déjà présent dans le PDF : on le masque puis on
+  écrit par-dessus.
 - **PDF → PowerPoint** : les diapositives sont des images fidèles et le texte est placé dans les notes.
   Elles ne sont pas encore modifiables élément par élément.
 - **Vérification des signatures** : l'intégrité est vérifiée hors ligne. La révocation (OCSP/CRL) n'est pas

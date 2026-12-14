@@ -4,7 +4,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from PySide6.QtGui import QIcon
+from PySide6.QtGui import QFont, QIcon
 from PySide6.QtWidgets import QApplication
 
 from .. import APP_NAME
@@ -20,6 +20,8 @@ def main(argv: list[str] | None = None) -> int:
     app.setApplicationName(APP_NAME)
     app.setOrganizationName("PDF Tools Desktop")
     app.setStyle("Fusion")
+    if sys.platform.startswith("win"):
+        app.setFont(QFont("Segoe UI", 10))
     icon = Path(__file__).with_name("icon.png")
     if icon.exists():
         app.setWindowIcon(QIcon(str(icon)))

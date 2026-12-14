@@ -350,7 +350,7 @@ def sign_digital(ctx, inputs, certificate, passphrase, reason, location, field_n
 
     src = inputs[0]
     with open_pdf(src, need=None) as doc:
-        if doc.is_encrypted or doc.permissions != -4 and not doc.permissions & pymupdf.PDF_PERM_ANNOTATE:
+        if doc.is_encrypted or (doc.permissions != -4 and not doc.permissions & pymupdf.PDF_PERM_ANNOTATE):
             raise ToolError("Ce document est chiffré ou restreint : déverrouillez-le avant de le signer.")
         if doc.is_repaired:
             raise ToolError("Ce document est endommagé : réparez-le (par ex. avec « Supprimer les objets "
@@ -389,11 +389,14 @@ def verify_signatures(path: Path) -> list[dict]:
     logging.getLogger("pyhanko").setLevel(logging.CRITICAL)
     logging.getLogger("pyhanko_certvalidator").setLevel(logging.CRITICAL)
     results = []
+    f = None  # refermé ci-dessous en cas d'erreur, sinon par le « with f » qui suit
     try:
         f = open(path, "rb")
         reader = PdfFileReader(f, strict=False)
         signatures = list(reader.embedded_signatures)
     except Exception as exc:
+        if f:
+            f.close()  # sinon le fichier reste verrouillé sous Windows
         raise ToolError(f"Impossible d'analyser {Path(path).name} : fichier endommagé ou chiffré ({exc}).") from exc
     with f:
         for sig in signatures:

@@ -13,6 +13,9 @@ from PySide6.QtWidgets import (
 
 from ..config import default_output_dir
 from ..core.tool import Param, Tool
+from .external_editor import (
+    EDIT_AFTER_SAVE_SETTING, MAX_OPEN, choose_editor, editor_label, open_in_editor, uses_builtin,
+)
 from .theme import CATEGORY_COLORS
 from .workers import ToolRun
 
@@ -204,6 +207,22 @@ class ToolDialog(QDialog):
         self.open_folder = QCheckBox("Ouvrir le dossier de destination à la fin")
         root.addWidget(self.add_to_library)
         root.addWidget(self.open_folder)
+        edit_row = QHBoxLayout()
+        self.edit_after = QCheckBox("Modifier le PDF produit dans l'éditeur à la fin")
+        self.edit_after.setChecked(bool(repo.get_setting(EDIT_AFTER_SAVE_SETTING, False)) if repo else False)
+        if repo:
+            self.edit_after.toggled.connect(lambda on: repo.set_setting(EDIT_AFTER_SAVE_SETTING, on))
+        self.editor_btn = QPushButton()
+        self.editor_btn.setFlat(True)
+        self.editor_btn.setCursor(Qt.PointingHandCursor)
+        self.editor_btn.setToolTip("Choisir le programme utilisé pour modifier les PDF")
+        self.editor_btn.setEnabled(repo is not None)
+        self.editor_btn.clicked.connect(self._choose_editor)
+        self._update_editor_btn()
+        edit_row.addWidget(self.edit_after)
+        edit_row.addWidget(self.editor_btn)
+        edit_row.addStretch()
+        root.addLayout(edit_row)
 
         # --- Progression ---
         self.progress = QProgressBar()
@@ -227,6 +246,29 @@ class ToolDialog(QDialog):
         buttons.addWidget(self.cancel_btn)
         buttons.addWidget(self.run_btn)
         root.addLayout(buttons)
+
+    # --- Éditeur externe ---
+    def _update_editor_btn(self) -> None:
+        self.editor_btn.setText(f"Éditeur : {editor_label(self.repo)}…")
+
+    def _choose_editor(self) -> None:
+        if choose_editor(self.repo, self):
+            self._update_editor_btn()
+
+    def _open_in_editor(self, pdfs: list[Path]) -> str:
+        """Ouvre les PDF produits dans l'éditeur ; renvoie une note à afficher (vide si tout va bien)."""
+        from html import escape
+
+        builtin = uses_builtin(self.repo)
+        failed = open_in_editor(pdfs, self.repo)
+        notes = []
+        if builtin and len(pdfs) > 1:
+            notes.append("L'éditeur intégré ouvre un document à la fois : seul le premier a été ouvert.")
+        elif len(pdfs) > MAX_OPEN:
+            notes.append(f"Seuls les {MAX_OPEN} premiers PDF ont été ouverts dans l'éditeur.")
+        if failed:
+            notes.append("Impossible d'ouvrir dans l'éditeur : " + ", ".join(failed))
+        return "".join(f"<br><span style='color:#B45309'>⚠ {escape(n)}</span>" for n in notes)
 
     # --- Gestion des fichiers ---
     def _section(self, text: str) -> QLabel:
@@ -367,10 +409,19 @@ class ToolDialog(QDialog):
                             f"{escape(str(folder))}</a>"
                             f"{'<br>' + previous if previous else ''}<br>{names}")
         self.status.setOpenExternalLinks(True)
+        pdfs = [p for p in outputs if p.suffix.lower() == ".pdf"]
         if self.add_to_library.isChecked():
-            self.outputs_ready.emit([p for p in outputs if p.suffix.lower() == ".pdf"])
+            self.outputs_ready.emit(pdfs)
         if self.open_folder.isChecked():
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+        if self.edit_after.isChecked() and pdfs:
+            builtin = uses_builtin(self.repo)
+            note = self._open_in_editor(pdfs)
+            if builtin and not note:
+                self.accept()  # le document s'affiche dans l'éditeur intégré, derrière cette fenêtre
+                return
+            if note:
+                self.status.setText(self.status.text() + note)
 
     def _on_failed(self, message: str, cancelled: bool) -> None:
         self._set_running(False)

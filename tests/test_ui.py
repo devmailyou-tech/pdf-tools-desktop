@@ -129,3 +129,45 @@ def test_batch_warnings_shown_in_dialog(app, window, sample_pdf, tmp_path):
     QThreadPool.globalInstance().waitForDone(5000)
     app.processEvents()
     assert "casse.pdf" in dialog.status.text() and "Terminé" in dialog.status.text()
+
+
+def test_edit_after_save_opens_outputs_in_editor(app, window, sample_pdf, tmp_path, monkeypatch):
+    from pdf_tools.core import registry
+    from pdf_tools.ui import tool_dialog
+    from pdf_tools.ui.external_editor import EDIT_AFTER_SAVE_SETTING
+
+    opened = []
+    monkeypatch.setattr(tool_dialog, "open_in_editor", lambda paths, repo: opened.extend(paths) or [])
+    repo = window.library.repo
+    dialog = tool_dialog.ToolDialog(registry.get("compress"), [sample_pdf], repo=repo)
+    assert not dialog.edit_after.isChecked()
+    dialog.edit_after.setChecked(True)
+    assert repo.get_setting(EDIT_AFTER_SAVE_SETTING) is True   # choix mémorisé pour la prochaine fois
+    dialog.out_edit.setText(str(tmp_path / "sortie"))
+    dialog.start()
+    assert wait(app, lambda: bool(opened))
+    QThreadPool.globalInstance().waitForDone(5000)
+    assert opened[0].exists() and opened[0].suffix == ".pdf"
+    assert tool_dialog.ToolDialog(registry.get("compress"), [], repo=repo).edit_after.isChecked()
+
+
+def test_external_editor_uses_chosen_program(app, window, sample_pdf, tmp_path, monkeypatch):
+    from pdf_tools.ui import external_editor as ee
+
+    repo = window.library.repo
+    assert ee.configured_editor(repo) is None
+    repo.set_setting(ee.EDITOR_SETTING, str(tmp_path / "absent.exe"))
+    assert ee.configured_editor(repo) is None        # programme désinstallé : retour à l'application par défaut
+
+    editor = tmp_path / "MonEditeur.exe"
+    editor.write_bytes(b"")
+    repo.set_setting(ee.EDITOR_SETTING, str(editor))
+    assert ee.editor_label(repo) == "MonEditeur"
+    calls = []
+    monkeypatch.setattr(ee.QProcess, "startDetached", lambda prog, args: calls.append((prog, args)) or True)
+    files = [sample_pdf] * (ee.MAX_OPEN + 3)
+    assert ee.open_in_editor(files, repo) == []
+    assert len(calls) == ee.MAX_OPEN and calls[0] == (str(editor), [str(sample_pdf)])
+
+    monkeypatch.setattr(ee.QProcess, "startDetached", lambda prog, args: (False, 0))
+    assert ee.open_in_editor([sample_pdf], repo) == [sample_pdf.name]

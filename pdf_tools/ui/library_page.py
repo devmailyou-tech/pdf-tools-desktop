@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import dialogs
+from .external_editor import BUILTIN, editor_label, editor_mode, open_in_editor
 from ..core import ToolError, registry
 from ..data.repository import Document
 from ..services.library import Library
@@ -184,6 +185,7 @@ class LibraryPage(QWidget):
     import_requested = Signal()
     import_folder_requested = Signal()
     create_requested = Signal()
+    edit_requested = Signal(str)        # ouvrir dans l'éditeur intégré
     status = Signal(str)
 
     def __init__(self, library: Library) -> None:
@@ -207,14 +209,15 @@ class LibraryPage(QWidget):
             actions.addWidget(b)
         actions.addSpacing(16)
         self.action_buttons = []
-        for text, slot in (("Ouvrir", self.open_selected), ("Renommer", self.rename_selected),
+        for text, slot in (("Ouvrir", self.open_selected), ("Modifier", self.edit_builtin),
+                           ("Renommer", self.rename_selected),
                            ("Copier", self.copy_selected), ("Supprimer", self.delete_selected),
                            ("★ Favori", self.toggle_favorite)):
             b = QPushButton(text)
             b.clicked.connect(slot)
             actions.addWidget(b)
             self.action_buttons.append(b)
-        self.tools_btn = QPushButton("Outils ▾")
+        self.tools_btn = QPushButton("Outils")
         self.tools_btn.setMenu(self._tools_menu())
         actions.addWidget(self.tools_btn)
         actions.addStretch()
@@ -449,6 +452,25 @@ class LibraryPage(QWidget):
                         tid, [d.path for d in self.selected_docs()]))
         return menu
 
+    def edit_builtin(self) -> None:
+        docs = self.selected_docs()
+        if not docs:
+            return
+        if not Path(docs[0].path).exists():
+            dialogs.warning(self, "Éditeur", "Le fichier sélectionné est introuvable sur le disque.")
+            return
+        self.edit_requested.emit(docs[0].path)
+
+    def edit_selected(self) -> None:
+        docs = [d for d in self.selected_docs() if Path(d.path).exists()]
+        if not docs:
+            dialogs.warning(self, "Éditeur PDF", "Le fichier sélectionné est introuvable sur le disque.")
+            return
+        failed = open_in_editor([Path(d.path) for d in docs], self.library.repo)
+        if failed:
+            dialogs.warning(self, "Éditeur PDF", "Impossible d'ouvrir dans l'éditeur :\n" + "\n".join(failed)
+                            + "\n\nVérifiez l'éditeur choisi (menu Fichier > Choisir l'éditeur PDF…).")
+
     def _context_menu(self, pos) -> None:
         if not self.selected_docs():
             return
@@ -456,6 +478,9 @@ class LibraryPage(QWidget):
         menu.addAction("Ouvrir", self.open_selected)
         menu.addAction("Ouvrir avec l'application par défaut", lambda: [
             QDesktopServices.openUrl(QUrl.fromLocalFile(d.path)) for d in self.selected_docs()])
+        menu.addAction("✎ Modifier dans l'éditeur intégré", self.edit_builtin)
+        if editor_mode(self.library.repo) != BUILTIN:
+            menu.addAction(f"Modifier avec : {editor_label(self.library.repo)}", self.edit_selected)
         menu.addAction("Afficher dans le dossier", lambda: QDesktopServices.openUrl(
             QUrl.fromLocalFile(str(Path(self.selected_docs()[0].path).parent))))
         menu.addSeparator()

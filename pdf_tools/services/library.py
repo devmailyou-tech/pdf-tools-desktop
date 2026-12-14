@@ -82,10 +82,14 @@ class Library:
         files: list[Path] = []
         for p in map(Path, paths):
             if p.is_dir():
-                files += sorted(p.rglob("*.pdf") if recursive else p.glob("*.pdf"))
-                files += sorted(p.rglob("*.PDF") if recursive else p.glob("*.PDF"))
+                # Un seul parcours filtré sur l'extension sans tenir compte de la casse : sous Windows,
+                # glob("*.pdf") et glob("*.PDF") renvoient les mêmes fichiers (import en double),
+                # et ailleurs « .Pdf » serait ignoré.
+                found = p.rglob("*") if recursive else p.glob("*")
+                files += sorted(f for f in found if f.suffix.lower() == ".pdf" and f.is_file())
             else:
                 files.append(p)
+        files = list(dict.fromkeys(files))  # un même fichier passé deux fois n'est traité qu'une fois
         imported, errors = [], []
         for i, f in enumerate(files):
             if progress:

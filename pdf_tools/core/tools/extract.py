@@ -25,16 +25,21 @@ def tessdata_dir() -> str | None:
     env = os.environ.get("TESSDATA_PREFIX")
     if env and Path(env).exists():
         return env
+    candidates = [r"C:\Program Files\Tesseract-OCR\tessdata", r"C:\Program Files (x86)\Tesseract-OCR\tessdata",
+                  "/usr/share/tesseract-ocr/5/tessdata", "/usr/share/tesseract-ocr/4.00/tessdata",
+                  "/usr/share/tessdata", "/opt/homebrew/share/tessdata", "/usr/local/share/tessdata"]
+    exe = shutil.which("tesseract")
+    if exe:
+        candidates.insert(0, str(Path(exe).resolve().parent / "tessdata"))
+    found = next((c for c in candidates if Path(c).is_dir()), None)
+    if found or not exe:
+        return found
+    # Dernier recours : pymupdf interroge Tesseract via le shell. Évité tant que possible : sa sortie est
+    # décodée en UTF-8 (échec sous Windows en français) et une console peut apparaître dans l'appli compilée.
     try:
-        found = pymupdf.get_tessdata()
-        if found:
-            return found
+        return pymupdf.get_tessdata() or None
     except Exception:
-        pass
-    candidates = [r"C:\Program Files\Tesseract-OCR\tessdata", "/usr/share/tesseract-ocr/5/tessdata",
-                  "/usr/share/tesseract-ocr/4.00/tessdata", "/usr/share/tessdata",
-                  "/opt/homebrew/share/tessdata", "/usr/local/share/tessdata"]
-    return next((c for c in candidates if Path(c).exists()), None)
+        return None
 
 
 def _require_tesseract(lang: str) -> str:

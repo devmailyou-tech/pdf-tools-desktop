@@ -9,3 +9,4 @@ dist/
 *.tar.gz
 smoke*.pdf
 smoke_out/
+*.spec

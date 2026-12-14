@@ -8,7 +8,8 @@ from PySide6.QtWidgets import (
 
 from ..core import registry
 from ..core.tool import Tool
-from .theme import CATEGORY_COLORS, CATEGORY_ICONS
+from .icons import CATEGORY_ICON_NAMES, badge
+from .theme import CATEGORY_COLORS
 
 
 class ToolCard(QToolButton):
@@ -17,20 +18,24 @@ class ToolCard(QToolButton):
         self.tool = tool
         self.setObjectName("ToolCard")
         color = CATEGORY_COLORS.get(tool.category, "#E5322D")
-        icon = CATEGORY_ICONS.get(tool.category, "•")
         desc = tool.description if len(tool.description) < 95 else tool.description[:92].rsplit(" ", 1)[0] + "…"
         self.setText("")
-        label = QLabel(f"<div style='font-size:15pt; color:{color}'>{icon}</div>"
-                       f"<div style='font-weight:700; font-size:10.5pt'>{tool.name}</div>"
+        pastille = QLabel(self)
+        pastille.setPixmap(badge(CATEGORY_ICON_NAMES.get(tool.category, "tools"), color))
+        label = QLabel(f"<div style='font-weight:700; font-size:10.5pt'>{tool.name}</div>"
                        f"<div style='color:#6B7280; font-size:8.5pt'>{desc}</div>", self)
         label.setWordWrap(True)
-        label.setAttribute(Qt.WA_TransparentForMouseEvents)
+        for w in (pastille, label):
+            w.setAttribute(Qt.WA_TransparentForMouseEvents)
+            w.setStyleSheet("background: transparent")
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 10, 12, 10)
+        layout.setContentsMargins(14, 12, 14, 10)
+        layout.setSpacing(6)
+        layout.addWidget(pastille)
         layout.addWidget(label)
         layout.addStretch()
         self.setToolTip(tool.description)
-        self.setMinimumSize(QSize(210, 118))
+        self.setMinimumSize(QSize(210, 142))
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setCursor(Qt.PointingHandCursor)
 
@@ -62,7 +67,7 @@ class ToolsPage(QWidget):
         for category, tools in registry.by_category().items():
             if not tools:
                 continue
-            header = QLabel(f"{CATEGORY_ICONS.get(category, '')}  {category}  ({len(tools)})")
+            header = QLabel(f"{category}  <span style='color:#9AA0AC; font-weight:400'>{len(tools)}</span>")
             header.setObjectName("SectionTitle")
             header.setStyleSheet(f"color:{CATEGORY_COLORS.get(category)}; font-size:12pt; margin-top:14px")
             grid_host = QWidget()
@@ -79,8 +84,10 @@ class ToolsPage(QWidget):
             self.sections.append((header, cards, grid_host))
         self.grid_layout.addStretch()
         scroll = QScrollArea()
+        scroll.setObjectName("ToolsScroll")
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.NoFrame)
+        host.setObjectName("ToolsHost")
         scroll.setWidget(host)
         layout.addWidget(scroll, 1)
         self._columns = 0
