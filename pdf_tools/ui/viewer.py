@@ -6,16 +6,19 @@ from pathlib import Path
 import pymupdf
 from . import dialogs
 from .icons import icon, page_icon
+from .responsive import FlowLayout, group, set_compact
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QImage, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtWidgets import (
-    QComboBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton, QScrollArea, QSpinBox, QSplitter, QTabWidget, QToolButton, QVBoxLayout, QWidget,
+    QComboBox, QFrame, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton, QScrollArea,
+    QSpinBox, QSplitter, QTabWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
 ZOOMS = ["Ajuster à la largeur", "Page entière", "50 %", "75 %", "100 %", "125 %", "150 %", "200 %", "300 %"]
 
 
 MAX_VIEW_PIXELS = 60_000_000
+COMPACT_WIDTH, NARROW_WIDTH = 1180, 700   # boutons réduits aux icônes ; miniatures masquées
 
 
 def page_to_qimage(page: pymupdf.Page, zoom: float) -> QImage:
@@ -43,11 +46,15 @@ class PdfViewer(QWidget):
         self.hit_index = -1
 
         # --- Barre d'outils ---
-        bar = QHBoxLayout()
+        toolbar = QFrame()
+        toolbar.setObjectName("Toolbar")
+        bar = FlowLayout(toolbar, spacing=12, push_last=True)
+        bar.setContentsMargins(8, 6, 8, 6)
         self.prev_btn = self._btn("prev", "Page précédente (PgUp)", lambda: self.go(self.current - 1))
         self.next_btn = self._btn("next", "Page suivante (PgDown)", lambda: self.go(self.current + 1))
         self.page_spin = QSpinBox()
         self.page_spin.setRange(1, max(1, self.doc.page_count))
+        self.page_spin.setFixedWidth(68)
         self.page_spin.valueChanged.connect(lambda v: self.go(v - 1))
         self.page_total = QLabel(f"/ {self.doc.page_count}")
         self.zoom_combo = QComboBox()
@@ -57,29 +64,29 @@ class PdfViewer(QWidget):
         zoom_in = self._btn("zoom_in", "Zoom avant (Ctrl++)", lambda: self._step_zoom(1))
         rotate = self._btn("rotate", "Faire pivoter l'affichage", self._rotate_view)
         copy = self._btn("copy", "Copie le texte de la page courante", self._copy_text, "Copier le texte")
-        tools = QPushButton("Outils pour ce PDF…")
+        tools = QPushButton("Outils…")
+        tools.setIcon(icon("tools", "#4B5263", 16))
+        tools.setToolTip("Outils pour ce PDF")
         tools.clicked.connect(lambda: self.tools_requested.emit(str(self.path)))
         edit = QPushButton("Modifier")
         edit.setIcon(icon("editor", "#FFFFFF", 16))
         edit.setObjectName("Primary")
-        edit.setToolTip("Ajouter du texte, des images ou masquer une zone dans l'éditeur intégré")
+        edit.setToolTip("Modifier le texte, ajouter des images ou masquer une zone dans l'éditeur intégré")
         edit.clicked.connect(lambda: self.edit_requested.emit(str(self.path)))
         self.search_edit = QLineEdit()
-        self.search_edit.setPlaceholderText("Rechercher dans le document…")
+        self.search_edit.setPlaceholderText("Rechercher…")
+        self.search_edit.setFixedWidth(130)
         self.search_edit.setClearButtonEnabled(True)
         self.search_edit.returnPressed.connect(self._search_or_next)
         self.search_info = QLabel()
         self.search_info.setObjectName("Muted")
-        for w in (self.prev_btn, self.page_spin, self.page_total, self.next_btn, zoom_out, self.zoom_combo,
-                  zoom_in, rotate, copy):
-            bar.addWidget(w)
-        bar.addStretch()
-        bar.addWidget(self.search_edit)
-        bar.addWidget(self._btn("up", "Résultat précédent", lambda: self._next_hit(-1)))
-        bar.addWidget(self._btn("down", "Résultat suivant (Entrée)", lambda: self._next_hit(1)))
-        bar.addWidget(self.search_info)
-        bar.addWidget(tools)
-        bar.addWidget(edit)
+        bar.addWidget(group(self.prev_btn, self.page_spin, self.page_total, self.next_btn))
+        bar.addWidget(group(zoom_out, self.zoom_combo, zoom_in, rotate, copy))
+        bar.addWidget(group(self.search_edit, self._btn("up", "Résultat précédent", lambda: self._next_hit(-1)),
+                            self._btn("down", "Résultat suivant (Entrée)", lambda: self._next_hit(1)),
+                            self.search_info))
+        bar.addWidget(group(tools, edit, spacing=6))
+        self.compact_buttons = [copy, tools]
 
         # --- Miniatures + page ---
         self.thumbs = QListWidget()
@@ -117,8 +124,8 @@ class PdfViewer(QWidget):
         splitter.setSizes([150, 10_000])  # miniatures à largeur fixe : tout le reste pour la page
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(8, 8, 8, 8)
-        layout.addLayout(bar)
+        layout.setContentsMargins(12, 10, 12, 12)
+        layout.addWidget(toolbar)
         layout.addWidget(splitter, 1)
 
         for keys, slot in ((QKeySequence.MoveToNextPage, lambda: self.go(self.current + 1)),
@@ -219,6 +226,8 @@ class PdfViewer(QWidget):
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
+        set_compact(self.compact_buttons, self.width() < COMPACT_WIDTH)
+        self.thumbs.setVisible(self.width() >= NARROW_WIDTH)
         if self.zoom_combo.currentIndex() <= 1:
             self.render()
 
@@ -273,6 +282,7 @@ class ViewerPage(QWidget):
         self.empty = QLabel("Aucun document ouvert.\nDouble-cliquez sur un PDF de la bibliothèque ou "
                             "utilisez Fichier ▸ Ouvrir (Ctrl+O).")
         self.empty.setAlignment(Qt.AlignCenter)
+        self.empty.setWordWrap(True)
         self.empty.setObjectName("Muted")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)

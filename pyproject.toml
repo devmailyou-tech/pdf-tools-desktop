@@ -22,6 +22,9 @@ dependencies = { file = ["requirements.txt"] }
 [tool.setuptools.packages.find]
 include = ["pdf_tools*"]
 
+[tool.setuptools.package-data]
+"pdf_tools.ui" = ["icon.png", "assets/*.png"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 filterwarnings = ["ignore::DeprecationWarning", "ignore::FutureWarning"]

@@ -1,4 +1,4 @@
-"""Éditeur PDF intégré : afficher un document et y poser du texte, des images et des rectangles.
+"""Éditeur PDF intégré : modifier le texte d'un document et y poser du texte, des images et des rectangles.
 
 Chaque page est une scène Qt exprimée en points PDF (repère visuel, origine en haut à gauche) :
 l'aperçu correspond donc exactement à ce qui sera écrit dans le fichier par `core.editor.apply_edits`.
@@ -9,100 +9,44 @@ from pathlib import Path
 
 import pymupdf
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import (
-    QColor, QFont, QKeySequence, QPainter, QPen, QPixmap, QShortcut, QTextBlockFormat,
-    QTextCursor,
-)
+from PySide6.QtGui import QColor, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (
-    QButtonGroup, QComboBox, QFileDialog, QFrame, QGraphicsDropShadowEffect, QGraphicsItem,
-    QGraphicsPixmapItem, QGraphicsRectItem, QGraphicsScene, QGraphicsTextItem, QGraphicsView, QHBoxLayout,
-    QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QSpinBox,
-    QSplitter, QToolButton, QVBoxLayout, QWidget,
+    QApplication, QButtonGroup, QColorDialog, QComboBox, QDoubleSpinBox, QFileDialog, QFrame,
+    QGraphicsDropShadowEffect, QGraphicsItem, QGraphicsPixmapItem, QGraphicsRectItem, QGraphicsScene,
+    QGraphicsView, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
+    QPushButton, QSpinBox, QSplitter, QToolButton, QVBoxLayout, QWidget,
 )
 
 from . import dialogs
-from ..core.editor import FONT_FAMILIES, LINE_HEIGHT, ImageEdit, RectEdit, TextEdit, apply_edits
+from ..core.editor import (
+    ImageEdit, RectEdit, RemoveText, TextLine, TextRun, apply_edits, page_without_lines, text_lines,
+)
+from ..core.fonts import available_families
 from ..core.pdfio import check_image_size
 from ..core.tool import IMAGE_EXT, ToolError, unique_path
 from .icons import icon, page_icon, tool_icon
-from .theme import ACCENT
+from .responsive import ElidedLabel, FlowLayout, group, set_compact
+from .text_item import TextBox, z_order
+from .theme import ACCENT, CANVAS
 from .viewer import page_to_qimage
 
 RENDER_ZOOM = 2.0          # résolution du fond de page (2 px par point : net jusqu'à 200 %)
 HANDLE = 9.0               # taille de la poignée de redimensionnement (points)
-QT_FAMILIES = {"Sans serif": "Arial", "Serif": "Times New Roman", "Machine à écrire": "Courier New"}
 ZOOMS = ["Ajuster à la largeur", "Page entière", "50 %", "75 %", "100 %", "125 %", "150 %", "200 %", "300 %"]
-TOOLS = [("select", "Sélection", "Sélectionner, déplacer et redimensionner (Échap)"),
-         ("text", "Texte", "Cliquez sur la page pour écrire (double-clic pour modifier un texte)"),
+TOOLS = [("select", "Modifier", "Cliquer sur un texte du PDF pour le modifier ; déplacer ou redimensionner un élément "
+                                "(Échap)"),
+         ("text", "Ajouter du texte", "Cliquez sur la page pour écrire un nouveau texte"),
          ("image", "Image", "Choisissez une image puis cliquez sur la page pour la placer"),
          ("rect", "Cadre", "Faites glisser pour dessiner un cadre"),
          ("mask", "Masquer", "Faites glisser pour couvrir une zone d'un rectangle blanc")]
 PAGE_MARGIN = 30.0         # marge grise autour de la page dans la scène (points)
+CLICK_TOLERANCE = 4        # déplacement (pixels) en dessous duquel un appui reste un clic
+COMPACT_WIDTH, NARROW_WIDTH = 1060, 700   # en dessous : boutons réduits aux icônes, puis miniatures masquées
 
 
 # --------------------------------------------------------------------------------------------------
 # Éléments posés sur la page
 # --------------------------------------------------------------------------------------------------
-class TextBox(QGraphicsTextItem):
-    """Texte libre : déplaçable, modifiable par double-clic."""
-
-    def __init__(self, text: str, family: str, fontsize: float, color: str, bold: bool, italic: bool) -> None:
-        super().__init__()
-        self.family, self.fontsize, self.color = family, fontsize, color
-        self.bold, self.italic = bold, italic
-        self.document().setDocumentMargin(0)
-        self.setPlainText(text)
-        self.setFlags(QGraphicsItem.ItemIsMovable | QGraphicsItem.ItemIsSelectable | QGraphicsItem.ItemIsFocusable)
-        self.setCursor(Qt.SizeAllCursor)
-        self.apply_style()
-
-    def apply_style(self) -> None:
-        font = QFont(QT_FAMILIES.get(self.family, "Arial"))
-        font.setPixelSize(max(1, round(self.fontsize)))  # 1 unité de scène = 1 point PDF
-        font.setBold(self.bold)
-        font.setItalic(self.italic)
-        self.setFont(font)
-        self.setDefaultTextColor(QColor(self.color))
-        # Interligne fixe identique à celui écrit dans le PDF.
-        cursor = QTextCursor(self.document())
-        cursor.select(QTextCursor.Document)
-        fmt = QTextBlockFormat()
-        fmt.setLineHeight(self.fontsize * LINE_HEIGHT, QTextBlockFormat.LineHeightTypes.FixedHeight.value)
-        cursor.mergeBlockFormat(fmt)
-
-    def start_editing(self, select_all: bool = False) -> None:
-        self.setTextInteractionFlags(Qt.TextEditorInteraction)
-        self.setCursor(Qt.IBeamCursor)
-        self.setFocus(Qt.MouseFocusReason)
-        cursor = self.textCursor()
-        cursor.select(QTextCursor.Document) if select_all else cursor.movePosition(QTextCursor.End)
-        self.setTextCursor(cursor)
-
-    def is_editing(self) -> bool:
-        return bool(self.textInteractionFlags() & Qt.TextEditable)
-
-    def mouseDoubleClickEvent(self, event) -> None:
-        if not self.is_editing():
-            self.start_editing()
-        super().mouseDoubleClickEvent(event)
-
-    def focusOutEvent(self, event) -> None:
-        super().focusOutEvent(event)
-        self.setTextInteractionFlags(Qt.NoTextInteraction)
-        self.setCursor(Qt.SizeAllCursor)
-        cursor = self.textCursor()
-        cursor.clearSelection()
-        self.setTextCursor(cursor)
-        if not self.toPlainText().strip():
-            # Un texte vidé disparaît ; retiré après l'événement (pas pendant le changement de focus).
-            QTimer.singleShot(0, lambda: self.scene() and not self.toPlainText().strip()
-                              and self.scene().removeItem(self))
-
-    def to_edit(self, page: int) -> TextEdit:
-        return TextEdit(page, self.pos().x(), self.pos().y(), self.toPlainText(), self.fontsize, self.family,
-                        self.color, self.bold, self.italic)
-
-
 class BoxItem(QGraphicsRectItem):
     """Image, cadre ou cache : déplaçable, redimensionnable par la poignée en bas à droite."""
 
@@ -112,6 +56,7 @@ class BoxItem(QGraphicsRectItem):
         self.pixmap = QPixmap(str(image)) if image else None
         self.ratio = self.pixmap.height() / self.pixmap.width() if self.pixmap and self.pixmap.width() else None
         self._resizing = False
+        self.setZValue(next(z_order))
         self.setPos(rect.topLeft())
         self.setFlags(QGraphicsItem.ItemIsMovable | QGraphicsItem.ItemIsSelectable)
         self.setAcceptHoverEvents(True)
@@ -171,6 +116,21 @@ class BoxItem(QGraphicsRectItem):
         self._resizing = False
         super().mouseReleaseEvent(event)
 
+    def state(self) -> tuple:
+        return (self.pos().x(), self.pos().y()), (self.rect().width(), self.rect().height()), self.color
+
+    def set_state(self, state: tuple) -> None:
+        (x, y), (w, h), self.color = state
+        self.prepareGeometryChange()
+        self.setPos(x, y)
+        self.setRect(QRectF(0, 0, w, h))
+
+    def is_pristine(self) -> bool:
+        return False
+
+    def is_empty(self) -> bool:
+        return False
+
     def scene_rect_tuple(self) -> tuple[float, float, float, float]:
         r = self.mapRectToScene(self.rect())
         return (r.left(), r.top(), r.right(), r.bottom())
@@ -191,26 +151,98 @@ def _is_overlay(item) -> bool:
 # --------------------------------------------------------------------------------------------------
 # Vue d'une page
 # --------------------------------------------------------------------------------------------------
+def _line_rect(line: TextLine) -> QRectF:
+    x0, y0, x1, y1 = line.rect
+    return QRectF(x0, y0, x1 - x0, y1 - y0)
+
+
 class PageScene(QGraphicsScene):
-    def __init__(self, page: pymupdf.Page) -> None:
+    text_finished = Signal()   # fin de saisie d'un texte
+    cursor_moved = Signal()    # curseur ou sélection déplacé pendant la saisie
+
+    EMPTY = ((), frozenset())
+
+    def __init__(self, doc: pymupdf.Document, index: int, focus_in_toolbar=lambda: False) -> None:
         super().__init__()
+        self.doc, self.index, self.focus_in_toolbar = doc, index, focus_in_toolbar
+        page = doc[index]
         self.page_rect = QRectF(0, 0, page.rect.width, page.rect.height)
         self.setSceneRect(self.page_rect.adjusted(-PAGE_MARGIN, -PAGE_MARGIN, PAGE_MARGIN, PAGE_MARGIN))
-        img = page_to_qimage(page, RENDER_ZOOM)
-        scale = page.rect.width / img.width() if img.width() else 1 / RENDER_ZOOM
-        bg = QGraphicsPixmapItem(QPixmap.fromImage(img))
-        bg.setTransformationMode(Qt.SmoothTransformation)
-        bg.setScale(scale)
-        bg.setZValue(-100)
+        self.lines = text_lines(page)
+        self.removed: frozenset[TextLine] = frozenset()  # lignes du PDF retirées ou remplacées
+        self.committed = self.EMPTY                      # dernier état connu de l'historique
+        self.bg = QGraphicsPixmapItem()
+        self.bg.setTransformationMode(Qt.SmoothTransformation)
+        self.bg.setZValue(-100)
         shadow = QGraphicsDropShadowEffect()
-        shadow.setBlurRadius(24)
-        shadow.setOffset(0, 3)
-        shadow.setColor(QColor(0, 0, 0, 70))
-        bg.setGraphicsEffect(shadow)
-        self.addItem(bg)
+        shadow.setBlurRadius(28)
+        shadow.setOffset(0, 4)
+        shadow.setColor(QColor(15, 23, 42, 60))
+        self.bg.setGraphicsEffect(shadow)
+        self.addItem(self.bg)
+        self._render(page)
+        self._hover = QGraphicsRectItem()
+        self._hover.setPen(QPen(QColor(ACCENT), 0))
+        self._hover.setBrush(QColor(229, 50, 45, 22))
+        self._hover.setAcceptedMouseButtons(Qt.NoButton)
+        self._hover.setZValue(-50)
+        self._hover.hide()
+        self.addItem(self._hover)
+
+    def _render(self, page: pymupdf.Page) -> None:
+        img = page_to_qimage(page, RENDER_ZOOM)
+        self.bg.setPixmap(QPixmap.fromImage(img))
+        self.bg.setScale(page.rect.width / img.width() if img.width() else 1 / RENDER_ZOOM)
+
+    def set_removed(self, lines: frozenset[TextLine]) -> None:
+        """Met à jour le fond : la page telle qu'elle sera sans ces lignes."""
+        if lines == self.removed:
+            return
+        self.removed = lines
+        if not lines:
+            self._render(self.doc[self.index])
+            return
+        with page_without_lines(self.doc, self.index, tuple(lines)) as copy:
+            self._render(copy[0])
+
+    def line_at(self, pos: QPointF) -> TextLine | None:
+        return next((ln for ln in self.lines if ln not in self.removed and _line_rect(ln).contains(pos)), None)
+
+    def overlay_at(self, pos: QPointF):
+        return next((i for i in self.items(pos) if _is_overlay(i)), None)
+
+    def highlight(self, line: TextLine | None) -> None:
+        self._hover.setVisible(line is not None)
+        if line:
+            self._hover.setRect(_line_rect(line).adjusted(-2, -1, 2, 1))
 
     def overlays(self) -> list:
         return [i for i in self.items(Qt.AscendingOrder) if _is_overlay(i)]
+
+    def is_typing(self) -> bool:
+        return any(isinstance(i, TextBox) and i.is_editing() for i in self.overlays())
+
+    # --- Historique ---
+    def snapshot(self) -> tuple:
+        """État des modifications ; une ligne du PDF simplement ouverte n'en est pas une."""
+        items = self.overlays()
+        untouched = {i.source for i in items if i.is_pristine()}
+        return (tuple((i, i.state()) for i in items if not i.is_pristine() and not i.is_empty()),
+                frozenset(self.removed - untouched))
+
+    def restore(self, snapshot: tuple) -> None:
+        states, removed = snapshot
+        wanted = {item for item, _ in states}
+        for item in self.overlays():
+            if item not in wanted:
+                self.removeItem(item)
+        for item, state in states:
+            if item.scene() is not self:
+                self.addItem(item)
+            if item.state() != state:
+                item.set_state(state)
+        self.set_removed(removed)
+        self.committed = snapshot
 
 
 class EditCanvas(QGraphicsView):
@@ -220,12 +252,19 @@ class EditCanvas(QGraphicsView):
         super().__init__()
         self.editor = editor
         self.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform | QPainter.TextAntialiasing)
-        self.setBackgroundBrush(QColor("#E7E9EE"))
+        self.setBackgroundBrush(QColor(CANVAS))
         self.setFrameShape(QFrame.NoFrame)
         self.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
         self.setDragMode(QGraphicsView.RubberBandDrag)
         self._drag_start: QPointF | None = None
         self._preview: QGraphicsRectItem | None = None
+        self._pressed: tuple[TextBox, QPointF, QPointF] | None = None  # (texte, sa position, point d'appui en pixels)
+        self.viewport().setMouseTracking(True)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if self.editor.zoom.currentIndex() <= 1:  # ajusté à la largeur ou à la page
+            self.editor.apply_zoom()
 
     def wheelEvent(self, event) -> None:
         if event.modifiers() & Qt.ControlModifier:
@@ -240,6 +279,10 @@ class EditCanvas(QGraphicsView):
     def mousePressEvent(self, event) -> None:
         tool, page_rect = self.editor.tool, self._page_rect()
         pos = self.mapToScene(event.position().toPoint())
+        self._pressed = None
+        if tool == "select" and event.button() == Qt.LeftButton and page_rect is not None:
+            self._press_select(event, pos)
+            return
         if tool == "select" or event.button() != Qt.LeftButton or page_rect is None or not page_rect.contains(pos):
             super().mousePressEvent(event)
             return
@@ -255,12 +298,45 @@ class EditCanvas(QGraphicsView):
             self.scene().addItem(self._preview)
         event.accept()
 
+    def _press_select(self, event, pos: QPointF) -> None:
+        """Appui en mode « Modifier » : un texte du PDF devient un élément, à glisser ou à modifier d'un clic."""
+        scene = self.scene()
+        item = scene.overlay_at(pos)
+        if item is None:
+            line = scene.line_at(pos)
+            if line:
+                item = self.editor.open_line(line)
+        scene.highlight(None)
+        if isinstance(item, TextBox) and not item.is_editing() and event.modifiers() == Qt.NoModifier:
+            self._pressed = (item, item.pos(), event.position())
+            if not item.sceneBoundingRect().contains(pos):
+                # Police de remplacement plus étroite : l'appui au bord de la ligne tomberait à côté du nouveau texte.
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
     def mouseMoveEvent(self, event) -> None:
+        if not event.buttons() and self.editor.tool == "select" and self._page_rect() is not None:
+            self._hover(self.mapToScene(event.position().toPoint()))
         if self._drag_start is not None and self._preview:
             pos = self.mapToScene(event.position().toPoint())
             self._preview.setRect(QRectF(self._drag_start, pos).normalized().intersected(self._page_rect()))
             return
         super().mouseMoveEvent(event)
+
+    def _hover(self, pos: QPointF) -> None:
+        """Encadre le texte modifiable sous la souris."""
+        scene = self.scene()
+        over_item = scene.overlay_at(pos) is not None
+        line = None if over_item else scene.line_at(pos)
+        scene.highlight(line)
+        if not over_item:
+            self.viewport().setCursor(Qt.IBeamCursor if line else Qt.ArrowCursor)
+
+    def leaveEvent(self, event) -> None:
+        if self._page_rect() is not None:
+            self.scene().highlight(None)
+        super().leaveEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:
         if self._drag_start is not None and self._preview:
@@ -271,11 +347,29 @@ class EditCanvas(QGraphicsView):
                 self.item_created.emit((self.editor.tool, rect))
             return
         super().mouseReleaseEvent(event)
+        if self._pressed and event.button() == Qt.LeftButton:
+            item, origin, start = self._pressed
+            self._pressed = None
+            if item.scene() and (event.position() - start).manhattanLength() < CLICK_TOLERANCE:
+                item.setPos(origin)
+                item.start_editing(at=self.mapToScene(event.position().toPoint()))
+                self.editor.sync_style()
+                return
+        scene = self.scene()
+        if self.editor.tool == "select" and self._page_rect() is not None and not scene.is_typing():
+            self.editor.commit()  # déplacement ou redimensionnement terminé
 
 
 # --------------------------------------------------------------------------------------------------
 # Page « Éditeur »
 # --------------------------------------------------------------------------------------------------
+class SizeBox(QDoubleSpinBox):
+    """Taille de police : « 14 pt », « 10,5 pt » (pas de décimale inutile)."""
+
+    def textFromValue(self, value: float) -> str:
+        return f"{value:g}".replace(".", self.locale().decimalPoint())
+
+
 class EditorPage(QWidget):
     saved = Signal(str)            # chemin du PDF écrit
     about_to_write = Signal(str)   # le fichier va être remplacé : le lecteur doit le libérer
@@ -291,23 +385,23 @@ class EditorPage(QWidget):
         self.current = 0
         self.tool = "select"
         self.pending_image: Path | None = None
-        self.undo_stack: list[tuple[str, list, PageScene]] = []
+        self.undo_stack: list[tuple[PageScene, tuple]] = []   # (page, état à rétablir)
+        self.redo_stack: list[tuple[PageScene, tuple]] = []
 
         # --- Barre du haut : fichier + enregistrement ---
         top = QHBoxLayout()
-        self.title = QLabel("Éditeur")
+        top.setSpacing(8)
+        self.title = ElidedLabel("Éditeur", Qt.ElideMiddle)
         self.title.setObjectName("PageTitle")
-        self.title.setTextFormat(Qt.PlainText)
-        self.subtitle = QLabel()
+        self.subtitle = ElidedLabel(mode=Qt.ElideMiddle)
         self.subtitle.setObjectName("Muted")
-        self.subtitle.setTextFormat(Qt.PlainText)
         titles = QVBoxLayout()
         titles.setSpacing(0)
         titles.addWidget(self.title)
         titles.addWidget(self.subtitle)
-        top.addLayout(titles)
-        top.addStretch()
-        open_btn = QPushButton("Ouvrir un PDF…")
+        top.addLayout(titles, 1)
+        open_btn = QPushButton("Ouvrir…")
+        open_btn.setToolTip("Ouvrir un autre PDF dans l'éditeur")
         open_btn.setIcon(icon("open"))
         open_btn.clicked.connect(self.open_requested.emit)
         self.save_as_btn = QPushButton("Enregistrer sous…")
@@ -320,13 +414,13 @@ class EditorPage(QWidget):
         self.save_btn.clicked.connect(self.save)
         for b in (open_btn, self.save_as_btn, self.save_btn):
             top.addWidget(b)
+        self.compact_buttons = [open_btn, self.save_as_btn]
 
         # --- Barre d'outils ---
         self.toolbar = QFrame()
         self.toolbar.setObjectName("Toolbar")
-        bar = QHBoxLayout(self.toolbar)
+        bar = FlowLayout(self.toolbar, spacing=14, push_last=True)
         bar.setContentsMargins(8, 6, 8, 6)
-        bar.setSpacing(4)
         self.tool_group = QButtonGroup(self)
         self.tool_buttons: dict[str, QToolButton] = {}
         for key, label, tip in TOOLS:
@@ -340,14 +434,17 @@ class EditorPage(QWidget):
             b.clicked.connect(lambda _=False, k=key: self.set_tool(k))
             self.tool_group.addButton(b)
             self.tool_buttons[key] = b
-            bar.addWidget(b)
-        bar.addWidget(self._separator())
+        self.compact_buttons += self.tool_buttons.values()
+        bar.addWidget(group(*self.tool_buttons.values()))
 
         self.family = QComboBox()
-        self.family.addItems(list(FONT_FAMILIES))
+        self.family.addItems(list(available_families()))
+        self.family.setMaximumWidth(170)
         self.family.setToolTip("Police")
-        self.size = QSpinBox()
-        self.size.setRange(4, 300)
+        self.size = SizeBox()
+        self.size.setDecimals(1)
+        self.size.setRange(1, 999)
+        self.size.setFixedWidth(88)
         self.size.setValue(14)
         self.size.setSuffix(" pt")
         self.size.setToolTip("Taille du texte")
@@ -358,31 +455,30 @@ class EditorPage(QWidget):
         self.color_btn.setToolTip("Couleur du texte et des cadres")
         self.color_btn.clicked.connect(self._pick_color)
         self._paint_color_btn()
-        for w in (self.family, self.size, self.bold, self.italic, self.color_btn):
-            bar.addWidget(w)
-        self.family.currentIndexChanged.connect(lambda _: self._style_changed())
-        self.size.valueChanged.connect(lambda _: self._style_changed())
-        self.bold.toggled.connect(lambda _: self._style_changed())
-        self.italic.toggled.connect(lambda _: self._style_changed())
-        bar.addWidget(self._separator())
+        self.style_bar = group(self.family, self.size, self.bold, self.italic, self.color_btn)
+        bar.addWidget(self.style_bar)
+        self.family.currentTextChanged.connect(lambda v: self._style_changed(family=v))
+        self.family.activated.connect(lambda _: self.canvas.setFocus())  # la frappe revient au texte
+        self.size.valueChanged.connect(lambda v: self._style_changed(fontsize=v))
+        self.bold.toggled.connect(lambda v: self._style_changed(bold=v))
+        self.italic.toggled.connect(lambda v: self._style_changed(italic=v))
 
         self.undo_btn = self._tool_btn("undo", "Annuler (Ctrl+Z)", self.undo)
+        self.redo_btn = self._tool_btn("redo", "Rétablir (Ctrl+Y)", self.redo)
         self.delete_btn = self._tool_btn("delete", "Supprimer l'élément sélectionné (Suppr)", self.delete_selected)
-        bar.addWidget(self.undo_btn)
-        bar.addWidget(self.delete_btn)
-        bar.addStretch()
+        bar.addWidget(group(self.undo_btn, self.redo_btn, self.delete_btn))
 
         self.prev_btn = self._tool_btn("prev", "Page précédente", lambda: self.go(self.current - 1))
         self.page_spin = QSpinBox()
         self.page_spin.setMinimum(1)
+        self.page_spin.setFixedWidth(68)
         self.page_spin.valueChanged.connect(lambda v: self.go(v - 1))
         self.page_total = QLabel()
         self.next_btn = self._tool_btn("next", "Page suivante", lambda: self.go(self.current + 1))
         self.zoom = QComboBox()
         self.zoom.addItems(ZOOMS)
         self.zoom.currentIndexChanged.connect(lambda _: self.apply_zoom())
-        for w in (self.prev_btn, self.page_spin, self.page_total, self.next_btn, self.zoom):
-            bar.addWidget(w)
+        bar.addWidget(group(self.prev_btn, self.page_spin, self.page_total, self.next_btn, self.zoom))
 
         # --- Miniatures + zone d'édition ---
         self.thumbs = QListWidget()
@@ -403,6 +499,7 @@ class EditorPage(QWidget):
         self.canvas.item_created.connect(self._create_item)
         self.hint = QLabel()
         self.hint.setObjectName("Hint")
+        self.hint.setWordWrap(True)
 
         center = QWidget()
         cl = QVBoxLayout(center)
@@ -423,9 +520,10 @@ class EditorPage(QWidget):
         big = QLabel()
         big.setPixmap(icon("editor", ACCENT, 56).pixmap(56, 56))
         big.setAlignment(Qt.AlignCenter)
-        msg = QLabel("Ouvrez un PDF pour y ajouter du texte, des images ou masquer une zone.\n"
-                     "Vous pouvez aussi faire un clic droit sur un document de la bibliothèque › "
-                     "« Modifier dans l'éditeur intégré ».")
+        msg = QLabel("Ouvrez un PDF, puis cliquez sur un texte pour le modifier.\n"
+                     "Vous pouvez aussi ajouter du texte, des images ou masquer une zone.\n\n"
+                     "Depuis la bibliothèque : clic droit sur un document › « Modifier dans l'éditeur intégré ».")
+        msg.setWordWrap(True)
         msg.setAlignment(Qt.AlignCenter)
         msg.setObjectName("Muted")
         start = QPushButton("Ouvrir un PDF…")
@@ -447,13 +545,14 @@ class EditorPage(QWidget):
         wl.addWidget(splitter, 1)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 16)
+        layout.setContentsMargins(20, 16, 20, 14)
         layout.addLayout(top)
         layout.addWidget(self.empty, 1)
         layout.addWidget(self.workspace, 1)
 
         for seq, slot in ((QKeySequence.Save, self.save), (QKeySequence.SaveAs, self.save_as),
-                          (QKeySequence.Undo, self.undo), (QKeySequence.Delete, self.delete_selected),
+                          (QKeySequence.Undo, self.undo), ("Ctrl+Y", self.redo), ("Ctrl+Shift+Z", self.redo),
+                          (QKeySequence.Delete, self.delete_selected),
                           ("Escape", lambda: self.set_tool("select")),
                           (QKeySequence.MoveToNextPage, lambda: self.go(self.current + 1)),
                           (QKeySequence.MoveToPreviousPage, lambda: self.go(self.current - 1)),
@@ -464,12 +563,6 @@ class EditorPage(QWidget):
         self._refresh_state()
 
     # --- petits constructeurs ---
-    def _separator(self) -> QFrame:
-        line = QFrame()
-        line.setFrameShape(QFrame.VLine)
-        line.setObjectName("Separator")
-        return line
-
     def _tool_btn(self, icon_name, tip, slot) -> QToolButton:
         b = QToolButton()
         b.setIcon(icon(icon_name))
@@ -486,8 +579,15 @@ class EditorPage(QWidget):
         return b
 
     def _paint_color_btn(self) -> None:
-        pix = QPixmap(18, 18)
-        pix.fill(QColor(self.color))
+        pix = QPixmap(36, 36)
+        pix.setDevicePixelRatio(2)
+        pix.fill(Qt.transparent)
+        p = QPainter(pix)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QPen(QColor(0, 0, 0, 60), 1))
+        p.setBrush(QColor(self.color))
+        p.drawEllipse(QRectF(1, 1, 16, 16))
+        p.end()
         self.color_btn.setIcon(pix)
 
     # --- Document ---
@@ -529,6 +629,7 @@ class EditorPage(QWidget):
         self.doc, self.path, self.password = doc, path, password
         self.scenes.clear()
         self.undo_stack.clear()
+        self.redo_stack.clear()
         self.thumbs.clear()
         for i in range(doc.page_count):
             item = QListWidgetItem(str(i + 1))
@@ -556,10 +657,10 @@ class EditorPage(QWidget):
         self.doc = None
 
     def has_changes(self) -> bool:
-        return any(scene.overlays() for scene in self.scenes.values())
+        return any(scene.snapshot() != PageScene.EMPTY for scene in self.scenes.values())
 
     def confirm_discard(self) -> bool:
-        """Avant de quitter le document : propose d'enregistrer les éléments ajoutés."""
+        """Avant de quitter le document : propose d'enregistrer les modifications."""
         if not self.has_changes():
             return True
         box = QMessageBox(QMessageBox.Question, "Éditeur",
@@ -575,8 +676,10 @@ class EditorPage(QWidget):
 
     def _scene(self, index: int) -> PageScene:
         if index not in self.scenes:
-            scene = PageScene(self.doc[index])
+            scene = PageScene(self.doc, index, self._focus_in_toolbar)
             scene.selectionChanged.connect(self._selection_changed)
+            scene.cursor_moved.connect(self.sync_style)
+            scene.text_finished.connect(self._settle_later)
             scene.changed.connect(lambda _: self._refresh_state())
             self.scenes[index] = scene
         return self.scenes[index]
@@ -587,6 +690,7 @@ class EditorPage(QWidget):
         index = max(0, min(self.doc.page_count - 1, index))
         if index == self.current:
             return
+        self._finish_editing()
         self.current = index
         self.canvas.setScene(self._scene(index))
         for w, call in ((self.page_spin, lambda: self.page_spin.setValue(index + 1)),
@@ -597,6 +701,8 @@ class EditorPage(QWidget):
         self.prev_btn.setEnabled(index > 0)
         self.next_btn.setEnabled(index < self.doc.page_count - 1)
         self.apply_zoom(to_top=True)
+        if self.tool == "select":
+            self.hint.setText(self._select_hint())
 
     def _render_next_thumb(self) -> None:
         if not self.doc or self._thumb_next >= self.doc.page_count:
@@ -622,6 +728,10 @@ class EditorPage(QWidget):
             z = min(vw / r.width(), vh / r.height())
         else:
             z = int(text.split()[0]) / 100
+        # « Ajuster » : barres fixées, sinon leur apparition changerait la largeur à laquelle s'ajuster.
+        fit = text.startswith("Ajuster")
+        self.canvas.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff if fit else Qt.ScrollBarAsNeeded)
+        self.canvas.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOn if fit else Qt.ScrollBarAsNeeded)
         self.canvas.resetTransform()
         self.canvas.scale(z, z)
         if to_top:
@@ -638,8 +748,8 @@ class EditorPage(QWidget):
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        if self.zoom.currentIndex() <= 1:
-            self.apply_zoom()
+        set_compact(self.compact_buttons, self.width() < COMPACT_WIDTH)
+        self.thumbs.setVisible(self.width() >= NARROW_WIDTH)
 
     # --- Outils ---
     def set_tool(self, key: str) -> None:
@@ -658,25 +768,46 @@ class EditorPage(QWidget):
                     self.pending_image = Path(path)
         self.tool = key
         self.tool_buttons[key].setChecked(True)
+        self._finish_editing()  # Échap termine la saisie en cours
         scene = self.canvas.scene()
-        if key == "select" and scene and isinstance(scene.focusItem(), TextBox):
-            scene.focusItem().clearFocus()  # Échap termine la saisie en cours
+        if isinstance(scene, PageScene):
+            scene.highlight(None)
         self.canvas.setDragMode(QGraphicsView.RubberBandDrag if key == "select" else QGraphicsView.NoDrag)
         self.canvas.viewport().setCursor(Qt.ArrowCursor if key == "select" else Qt.CrossCursor)
-        hints = {"select": "Cliquez sur un élément pour le sélectionner · glissez pour le déplacer · "
-                           "poignée rouge pour redimensionner · double-clic sur un texte pour le modifier",
+        hints = {"select": self._select_hint(),
                  "text": "Cliquez à l'endroit où écrire le texte.",
                  "image": f"Cliquez sur la page pour placer « {self.pending_image.name if self.pending_image else ''} ».",
                  "rect": "Faites glisser sur la page pour dessiner un cadre.",
                  "mask": "Faites glisser sur la zone à masquer (rectangle blanc)."}
         self.hint.setText(hints[key])
 
+    def _select_hint(self) -> str:
+        scene = self.canvas.scene()
+        if isinstance(scene, PageScene) and not scene.lines:
+            return ("Cette page ne contient pas de texte modifiable (page scannée ou image) : masquez la zone, "
+                    "puis ajoutez du texte par-dessus.")
+        return ("Cliquez sur un texte pour le modifier · glissez pour le déplacer · sélectionnez des mots pour changer "
+                "leur style · Échap puis Suppr pour effacer")
+
+    def open_line(self, line: TextLine) -> TextBox:
+        """Remplace une ligne du PDF par un élément modifiable, au même endroit et dans le même style."""
+        scene = self.canvas.scene()
+        self._finish_editing()
+        item = TextBox(line.runs, source=line)
+        scene.addItem(item)
+        scene.set_removed(scene.removed | {line})
+        scene.clearSelection()
+        item.setSelected(True)
+        self.hint.setText("Certains caractères de ce texte n'ont pas pu être lus : remplacez les « ? » avant d'enregistrer."
+                          if line.incomplete else self._select_hint())
+        return item
+
     def _create_item(self, request) -> None:
         kind, where = request
         scene = self.canvas.scene()
         if kind == "text":
-            item = TextBox("Votre texte", self.family.currentText(), self.size.value(), self.color,
-                           self.bold.isChecked(), self.italic.isChecked())
+            item = TextBox((TextRun("Votre texte", self.size.value(), self.family.currentText(), self.color,
+                                    self.bold.isChecked(), self.italic.isChecked()),))
             item.setPos(where)
         elif kind == "image":
             if not self.pending_image:
@@ -692,11 +823,12 @@ class EditorPage(QWidget):
         scene.addItem(item)
         scene.clearSelection()
         item.setSelected(True)
-        self.undo_stack.append(("add", [item], scene))
         self.set_tool("select")
-        if isinstance(item, TextBox):
+        if isinstance(item, TextBox):  # entre dans l'historique à la fin de la saisie
             self.canvas.setFocus()
             item.start_editing(select_all=True)
+        else:
+            self.commit()
         self._refresh_state()
 
     def _selected(self) -> list:
@@ -704,37 +836,43 @@ class EditorPage(QWidget):
         return [i for i in scene.selectedItems() if _is_overlay(i)] if scene else []
 
     def _selection_changed(self) -> None:
-        texts = [i for i in self._selected() if isinstance(i, TextBox)]
-        if len(texts) == 1:  # les réglages affichent le style du texte sélectionné
-            t = texts[0]
-            for w, setter in ((self.family, lambda: self.family.setCurrentText(t.family)),
-                              (self.size, lambda: self.size.setValue(round(t.fontsize))),
-                              (self.bold, lambda: self.bold.setChecked(t.bold)),
-                              (self.italic, lambda: self.italic.setChecked(t.italic))):
-                w.blockSignals(True)
-                setter()
-                w.blockSignals(False)
-            self.color = t.color
-            self._paint_color_btn()
+        self.sync_style()
+        self._settle_later()
         self._refresh_state()
 
-    def _style_changed(self) -> None:
+    def sync_style(self) -> None:
+        """Les réglages affichent le style du texte sélectionné."""
+        texts = [i for i in self._selected() if isinstance(i, TextBox)]
+        if len(texts) != 1:
+            return
+        style = texts[0].style_at_cursor()
+        for w, setter in ((self.family, lambda: self.family.setCurrentText(style.family)),
+                          (self.size, lambda: self.size.setValue(style.fontsize)),
+                          (self.bold, lambda: self.bold.setChecked(style.bold)),
+                          (self.italic, lambda: self.italic.setChecked(style.italic))):
+            w.blockSignals(True)
+            setter()
+            w.blockSignals(False)
+        self.color = style.color
+        self._paint_color_btn()
+
+    def _style_changed(self, **changes) -> None:
         for item in self._selected():
             if isinstance(item, TextBox):
-                item.family, item.fontsize = self.family.currentText(), float(self.size.value())
-                item.bold, item.italic, item.color = self.bold.isChecked(), self.italic.isChecked(), self.color
-                item.apply_style()
-            elif isinstance(item, BoxItem) and item.kind == "rect":
-                item.color = self.color
+                item.apply_style(**changes)
+            elif item.kind == "rect" and "color" in changes:
+                item.color = changes["color"]
                 item.update()
+        scene = self.canvas.scene()
+        if isinstance(scene, PageScene) and not scene.is_typing():
+            self.commit()
 
     def _pick_color(self) -> None:
-        from PySide6.QtWidgets import QColorDialog
         c = QColorDialog.getColor(QColor(self.color), self, "Couleur")
         if c.isValid():
             self.color = c.name()
             self._paint_color_btn()
-            self._style_changed()
+            self._style_changed(color=self.color)
 
     def delete_selected(self) -> None:
         items = self._selected()
@@ -742,29 +880,78 @@ class EditorPage(QWidget):
             return
         scene = self.canvas.scene()
         for item in items:
-            scene.removeItem(item)
-        self.undo_stack.append(("remove", items, scene))
+            scene.removeItem(item)  # une ligne du PDF reste retirée du fond : elle est bien supprimée
+        self.commit()
+
+    # --- Saisie et historique ---
+    def _focus_in_toolbar(self) -> bool:
+        w = QApplication.focusWidget()
+        return w is not None and self.style_bar.isAncestorOf(w)
+
+    def _finish_editing(self) -> None:
+        for scene in self.scenes.values():
+            for item in scene.overlays():
+                if isinstance(item, TextBox):
+                    item.finish_editing()
+
+    def _settle_later(self) -> None:
+        # Différé : un élément ne doit pas être retiré pendant qu'il traite son propre événement.
+        QTimer.singleShot(0, self, self._settle)
+
+    def _settle(self) -> None:
+        """Range les pages : textes vidés retirés, lignes ouvertes sans changement rendues au PDF."""
+        if self.canvas._pressed:
+            return  # bouton de la souris encore enfoncé sur un texte
+        for scene in list(self.scenes.values()):
+            released = set()
+            for item in scene.overlays():
+                if not isinstance(item, TextBox) or item.is_editing():
+                    continue
+                if item.is_empty():
+                    scene.removeItem(item)
+                elif item.is_pristine() and not item.isSelected():
+                    scene.removeItem(item)
+                    released.add(item.source)
+            scene.set_removed(scene.removed - released)
+            if not scene.is_typing():
+                self.commit(scene)
+
+    def commit(self, scene: PageScene | None = None) -> None:
+        """Ajoute à l'historique l'état de la page, s'il a changé."""
+        scene = scene or self.canvas.scene()
+        state = scene.snapshot()
+        if state != scene.committed:
+            self.undo_stack.append((scene, scene.committed))
+            self.redo_stack.clear()
+            scene.committed = state
         self._refresh_state()
 
     def undo(self) -> None:
-        if not self.undo_stack:
+        self._step(self.undo_stack, self.redo_stack)
+
+    def redo(self) -> None:
+        self._step(self.redo_stack, self.undo_stack)
+
+    def _step(self, source: list, target: list) -> None:
+        self._finish_editing()
+        self._settle()
+        if not source:
             return
-        action, items, scene = self.undo_stack.pop()
-        for item in items:
-            if action == "add" and item.scene() is scene:
-                scene.removeItem(item)
-            elif action == "remove":
-                scene.addItem(item)
+        scene, state = source.pop()
+        target.append((scene, scene.committed))
+        self.go(scene.index)  # montre la page concernée
+        scene.clearSelection()
+        scene.restore(state)
         self._refresh_state()
 
     # --- Enregistrement ---
     def edits(self) -> list:
         result = []
         for index, scene in sorted(self.scenes.items()):
-            for item in scene.overlays():
-                if isinstance(item, TextBox) and not item.toPlainText().strip():
-                    continue
-                result.append(item.to_edit(index))
+            items, removed = scene.snapshot()
+            if removed:
+                result.append(RemoveText(index, tuple(removed)))
+            result += [item.to_edit(index) for item, _ in items]
         return result
 
     def save(self) -> bool:
@@ -788,9 +975,8 @@ class EditorPage(QWidget):
 
     def _write(self, target: Path) -> bool:
         # Valide un texte en cours de saisie avant d'enregistrer.
-        focus = self.canvas.scene().focusItem() if self.canvas.scene() else None
-        if isinstance(focus, TextBox):
-            focus.clearFocus()
+        self._finish_editing()
+        self._settle()
         self.about_to_write.emit(str(target))
         try:
             apply_edits(self.path, target, self.edits(), self.password)
@@ -819,10 +1005,13 @@ class EditorPage(QWidget):
         self.save_as_btn.setEnabled(has_doc)
         if not has_doc:
             self.title.setText("Éditeur")
-            self.subtitle.setText("Ajoutez du texte et des images à vos PDF, ou masquez une zone.")
+            self.subtitle.setText("Modifiez le texte de vos PDF, ajoutez des images ou masquez une zone.")
             return
         dirty = self.has_changes()
         self.title.setText(("● " if dirty else "") + self.path.name)
         self.subtitle.setText(str(self.path.parent))
-        self.undo_btn.setEnabled(bool(self.undo_stack))
+        scene = self.canvas.scene()
+        pending = isinstance(scene, PageScene) and scene.snapshot() != scene.committed
+        self.undo_btn.setEnabled(bool(self.undo_stack) or pending)
+        self.redo_btn.setEnabled(bool(self.redo_stack))
         self.delete_btn.setEnabled(bool(self._selected()))

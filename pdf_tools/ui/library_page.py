@@ -3,16 +3,18 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QAbstractTableModel, QEvent, QModelIndex, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QInputDialog,
-    QLabel, QLineEdit, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QSplitter, QTableView,
-    QVBoxLayout, QWidget, QCheckBox,
+    QAbstractItemView, QBoxLayout, QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QInputDialog,
+    QLabel, QLineEdit, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSplitter,
+    QTableView, QVBoxLayout, QWidget, QCheckBox,
 )
 
 from . import dialogs
 from .external_editor import BUILTIN, editor_label, editor_mode, open_in_editor
+from .icons import icon
+from .responsive import ElidedLabel, group, set_compact
 from ..core import ToolError, registry
 from ..data.repository import Document
 from ..services.library import Library
@@ -21,6 +23,11 @@ COLUMNS = [("", "fav"), ("Nom", "name"), ("Pages", "pages"), ("Taille", "size"),
            ("Tags", "tags"), ("Ouvert le", "opened"), ("Dossier", "folder")]
 MODES = {"library": ("Bibliothèque", {}), "recent": ("Fichiers récents", {"recent_only": True}),
          "favorites": ("Favoris", {"favorites_only": True})}
+
+
+# Colonnes masquées quand le tableau est plus étroit que la largeur indiquée (points logiques).
+COLUMN_MIN_WIDTH = {7: 860, 6: 720, 5: 600, 4: 500, 3: 400, 2: 340}
+COMPACT_WIDTH, NARROW_WIDTH = 900, 820   # boutons réduits aux icônes ; panneau de détails replié
 
 
 def human_size(n: int) -> str:
@@ -93,8 +100,20 @@ class DetailsPanel(QWidget):
         self.library = library
         self.doc: Document | None = None
         self.setObjectName("Panel")
-        self.setMinimumWidth(270)
-        layout = QVBoxLayout(self)
+        self.setAttribute(Qt.WA_StyledBackground)
+        self.setMinimumWidth(260)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(4, 4, 4, 4)
+        scroll = QScrollArea()  # fenêtre peu haute : le panneau défile au lieu d'être écrasé
+        scroll.setObjectName("DetailsScroll")
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        body = QWidget()
+        scroll.setWidget(body)
+        outer.addWidget(scroll)
+        layout = QVBoxLayout(body)
+        layout.setContentsMargins(12, 8, 12, 12)
+        layout.setSpacing(10)
         self.title = QLabel("Aucun document sélectionné")
         self.title.setTextFormat(Qt.PlainText)
         self.title.setObjectName("SectionTitle")
@@ -104,24 +123,31 @@ class DetailsPanel(QWidget):
         self.info.setWordWrap(True)
         self.info.setTextInteractionFlags(Qt.TextSelectableByMouse)
         form = QFormLayout()
+        form.setRowWrapPolicy(QFormLayout.WrapAllRows)
+        form.setVerticalSpacing(6)
         self.favorite = QCheckBox("Favori")
         self.category = QComboBox()
         self.tags = QLineEdit()
         self.tags.setPlaceholderText("séparés par des virgules")
         self.notes = QPlainTextEdit()
         self.notes.setPlaceholderText("Notes personnelles…")
+        self.notes.setMinimumHeight(70)
+        self.notes.setMaximumHeight(180)
         form.addRow(self.favorite)
         form.addRow("Catégorie", self.category)
         form.addRow("Tags", self.tags)
         form.addRow("Notes", self.notes)
-        self.save_btn = QPushButton("Enregistrer les modifications")
+        self.save_btn = QPushButton("Enregistrer")
         self.save_btn.setObjectName("Primary")
         self.save_btn.clicked.connect(self.save)
         layout.addWidget(self.title)
         layout.addWidget(self.info)
         layout.addLayout(form)
-        layout.addWidget(self.save_btn)
         layout.addStretch()
+        footer = QHBoxLayout()  # hors de la zone défilante : toujours visible
+        footer.setContentsMargins(12, 4, 12, 8)
+        footer.addWidget(self.save_btn)
+        outer.addLayout(footer)
         self.set_document(None)
 
     def reload_categories(self) -> None:
@@ -152,13 +178,15 @@ class DetailsPanel(QWidget):
         from html import escape as e
         self.title.setText(doc.name)
         exists = Path(doc.path).exists()
+        # Un chemin n'a pas d'espaces : on autorise la coupure après chaque séparateur.
+        breakable = e(doc.path).replace("\\", "\\&#8203;").replace("/", "/&#8203;")
         # Titre/auteur proviennent du PDF (contenu non fiable) : échappement obligatoire.
         self.info.setText(
             f"{doc.page_count} page(s) · {human_size(doc.size)}"
             f"{' · protégé' if doc.is_encrypted else ''}<br>"
             f"Titre : {e(doc.title) or '—'}<br>Auteur : {e(doc.author) or '—'}<br>"
             f"Ajouté : {doc.created_at[:16]}<br>Modifié : {doc.updated_at[:16]}<br>"
-            f"<span style='color:{'#6B7280' if exists else '#B91C1C'}'>{e(doc.path)}</span>")
+            f"<span style='color:{'#6B7280' if exists else '#B91C1C'}'>{breakable}</span>")
         self.favorite.setChecked(doc.is_favorite)
         self.category.setCurrentIndex(max(0, self.category.findData(doc.category_id)))
         self.tags.setText(", ".join(doc.tags))
@@ -193,36 +221,44 @@ class LibraryPage(QWidget):
         self.library = library
         self.mode = "library"
 
-        self.title = QLabel()
+        self.title = ElidedLabel()
         self.title.setObjectName("PageTitle")
         self.count = QLabel()
         self.count.setObjectName("Muted")
 
-        actions = QHBoxLayout()
-        for text, slot, primary in (("＋ Importer des PDF", self.import_requested.emit, True),
-                                    ("Importer un dossier", self.import_folder_requested.emit, False),
-                                    ("Créer un PDF", self.create_requested.emit, False)):
+        self.compact_buttons, self.action_buttons = [], []
+
+        def button(text: str, icon_name: str, slot, tip: str = "", primary: bool = False) -> QPushButton:
             b = QPushButton(text)
+            b.setIcon(icon(icon_name, "#FFFFFF" if primary else "#4B5263", 16))
+            b.setToolTip(tip)
             if primary:
                 b.setObjectName("Primary")
+            else:
+                self.compact_buttons.append(b)
             b.clicked.connect(slot)
-            actions.addWidget(b)
-        actions.addSpacing(16)
-        self.action_buttons = []
-        for text, slot in (("Ouvrir", self.open_selected), ("Modifier", self.edit_builtin),
-                           ("Renommer", self.rename_selected),
-                           ("Copier", self.copy_selected), ("Supprimer", self.delete_selected),
-                           ("★ Favori", self.toggle_favorite)):
-            b = QPushButton(text)
-            b.clicked.connect(slot)
-            actions.addWidget(b)
-            self.action_buttons.append(b)
-        self.tools_btn = QPushButton("Outils")
-        self.tools_btn.setMenu(self._tools_menu())
-        actions.addWidget(self.tools_btn)
-        actions.addStretch()
+            return b
 
-        filters = QHBoxLayout()
+        imports = group(
+            button("Importer des PDF", "add", self.import_requested.emit, "Importer des PDF (Ctrl+I)", primary=True),
+            button("Dossier", "folder", self.import_folder_requested.emit, "Importer tous les PDF d'un dossier"),
+            button("Nouveau", "new", self.create_requested.emit, "Créer un PDF vierge (Ctrl+N)"), spacing=6)
+        self.action_buttons = [
+            button("Ouvrir", "viewer", self.open_selected, "Ouvrir dans le lecteur"),
+            button("Modifier", "editor", self.edit_builtin, "Modifier le texte et les images dans l'éditeur"),
+            button("Renommer", "rename", self.rename_selected, "Renommer (F2)"),
+            button("Copier", "copy", self.copy_selected, "Copier vers un dossier"),
+            button("Supprimer", "delete", self.delete_selected, "Supprimer (Suppr)"),
+            button("Favori", "favorite", self.toggle_favorite, "Ajouter aux favoris ou en retirer")]
+        self.tools_btn = QPushButton("Outils")
+        self.tools_btn.setObjectName("WithMenu")
+        self.tools_btn.setMenu(self._tools_menu())
+        actions = QHBoxLayout()
+        actions.addWidget(group(*self.action_buttons, self.tools_btn, spacing=6))
+        actions.addStretch()
+        actions.addWidget(self.count)
+
+        self.filters = QBoxLayout(QBoxLayout.LeftToRight)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Rechercher par nom, titre, auteur, tag, notes ou contenu du PDF…")
         self.search.setClearButtonEnabled(True)
@@ -238,10 +274,21 @@ class LibraryPage(QWidget):
             self.sort.addItem(label, key)
         for combo in (self.category_filter, self.tag_filter, self.sort):
             combo.currentIndexChanged.connect(lambda _: self.refresh())
-        filters.addWidget(self.search, 3)
-        filters.addWidget(self.category_filter, 1)
-        filters.addWidget(self.tag_filter, 1)
-        filters.addWidget(self.sort, 1)
+            combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(6)
+        self.details_btn = QPushButton()
+        self.details_btn.setIcon(icon("details", "#4B5263", 16))
+        self.details_btn.setCheckable(True)
+        self.details_btn.setChecked(True)
+        self.details_btn.setToolTip("Afficher ou masquer les détails du document")
+        self.details_btn.setAccessibleName("Détails")
+        self.details_btn.toggled.connect(lambda on: self.details.setVisible(on))
+        combos = QHBoxLayout()
+        for w in (self.category_filter, self.tag_filter, self.sort):
+            combos.addWidget(w, 1)
+        combos.addWidget(self.details_btn)
+        self.filters.addWidget(self.search, 2)
+        self.filters.addLayout(combos, 3)
 
         self.model = DocumentModel()
         self.table = QTableView()
@@ -256,8 +303,11 @@ class LibraryPage(QWidget):
         header.setSectionResizeMode(QHeaderView.Interactive)
         header.setSectionResizeMode(7, QHeaderView.Stretch)
         header.setMinimumSectionSize(28)
+        header.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        self.table.verticalHeader().setDefaultSectionSize(36)
         for col, width in ((0, 30), (1, 290), (2, 55), (3, 75), (4, 100), (5, 130), (6, 120)):
             self.table.setColumnWidth(col, width)
+        self.table.viewport().installEventFilter(self)
         self.table.doubleClicked.connect(lambda _: self.open_selected())
         self.table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._context_menu)
@@ -268,6 +318,7 @@ class LibraryPage(QWidget):
                                  "catalogue est enregistré.")
         self.empty_hint.setObjectName("DropHint")
         self.empty_hint.setAlignment(Qt.AlignCenter)
+        self.empty_hint.setWordWrap(True)
 
         self.details = DetailsPanel(library)
         self.details.changed.connect(self.refresh)
@@ -282,16 +333,18 @@ class LibraryPage(QWidget):
         splitter.addWidget(self.details)
         splitter.setStretchFactor(0, 1)
         splitter.setSizes([900, 300])
+        splitter.splitterMoved.connect(lambda *_: self._fit_columns())
+        self._narrow: bool | None = None
 
         head = QHBoxLayout()
-        head.addWidget(self.title)
-        head.addStretch()
-        head.addWidget(self.count)
+        head.addWidget(self.title, 1)
+        head.addWidget(imports)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 20)
+        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setSpacing(12)
         layout.addLayout(head)
         layout.addLayout(actions)
-        layout.addLayout(filters)
+        layout.addLayout(self.filters)
         layout.addWidget(splitter, 1)
 
         for seq, slot in ((QKeySequence.Delete, self.delete_selected), ("F2", self.rename_selected),
@@ -302,6 +355,32 @@ class LibraryPage(QWidget):
             act.triggered.connect(slot)
             self.addAction(act)
         self.set_mode("library")
+
+    # --- Adaptation à la largeur ---
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        width = self.width()
+        set_compact(self.compact_buttons, width < COMPACT_WIDTH)
+        self.filters.setDirection(QBoxLayout.TopToBottom if width < NARROW_WIDTH else QBoxLayout.LeftToRight)
+        if self._narrow != (width < NARROW_WIDTH):  # au passage du seuil seulement : le choix de l'utilisateur prime
+            self._narrow = width < NARROW_WIDTH
+            self.details_btn.setChecked(not self._narrow)
+        self._fit_columns()
+
+    def eventFilter(self, watched, event) -> bool:
+        if watched is self.table.viewport() and event.type() == QEvent.Resize:
+            self._fit_columns()
+        return super().eventFilter(watched, event)
+
+    def _fit_columns(self) -> None:
+        """Masque les colonnes secondaires faute de place et donne l'espace restant au nom."""
+        width = self.table.viewport().width()
+        for col, minimum in COLUMN_MIN_WIDTH.items():
+            self.table.setColumnHidden(col, width < minimum)
+        others = sum(self.table.columnWidth(c) for c in range(len(COLUMNS)) if c not in (1, 7)
+                     and not self.table.isColumnHidden(c))
+        folder = 0 if self.table.isColumnHidden(7) else max(150, (width - others) // 3)
+        self.table.setColumnWidth(1, max(120, width - others - folder))
 
     # --- Données ---
     def set_mode(self, mode: str) -> None:

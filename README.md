@@ -10,6 +10,8 @@ ainsi qu'une bibliothèque documentaire (catalogue SQLite).
 
 ![Bibliothèque](docs/captures/1_bibliotheque.png)
 
+![Éditeur : modification d'un texte existant](docs/captures/5_editeur.png)
+
 ## Démarrage rapide
 
 ```bash
@@ -70,12 +72,19 @@ python -m pdf_tools.cli run merge a.pdf b.pdf -o sortie -p output_name=dossier_c
 ### Éditeur intégré
 
 Menu **Éditeur** (ou clic droit sur un document › « Modifier dans l'éditeur intégré », ou bouton **Modifier** du
-lecteur) : on voit la page et on y pose à la souris du **texte** (police, taille, gras, italique, couleur ; accents,
-symboles comme € et écritures arabe ou cyrillique pris en charge), des **images**, des **cadres** et des **caches**
-blancs pour masquer une zone. Les éléments se déplacent et se redimensionnent ; Ctrl+Z annule. Le premier
-enregistrement crée une copie (`_modifie.pdf`) sans toucher à l'original ; Ctrl+S met ensuite cette copie à jour.
-Les pages pivotées sont gérées. Un masque blanc couvre visuellement une zone sans supprimer le texte en dessous :
-pour effacer définitivement une information, utilisez l'outil **Caviarder**.
+lecteur).
+
+**Modifier le texte du PDF** : survolez un texte, il s'encadre ; cliquez dessus et tapez. Sélectionnez quelques mots
+pour changer seulement leur style (police, taille, gras, italique, couleur), glissez un texte pour le déplacer, ou
+faites Échap puis Suppr pour l'effacer. L'ancien texte est réellement retiré du fichier ; le fond, les images, les liens
+et les lignes voisines ne bougent pas. Sous Windows, les polices courantes installées (Calibri, Cambria, Arial, Times…)
+sont reconnues et réutilisées ; sinon, la plus proche est choisie.
+
+**Ajouter** du texte (accents, symboles comme €, arabe et cyrillique pris en charge), des **images**, des **cadres** et
+des **caches** blancs. Ctrl+Z annule, Ctrl+Y rétablit. Le premier enregistrement crée une copie (`_modifie.pdf`) sans
+toucher à l'original ; Ctrl+S met ensuite cette copie à jour. Les pages pivotées sont gérées. Un masque blanc couvre
+visuellement une zone sans supprimer ce qu'il y a en dessous : pour effacer définitivement une information, utilisez
+l'outil **Caviarder**.
 
 Après chaque traitement, la case « Modifier le PDF produit dans l'éditeur à la fin » ouvre le résultat dans l'éditeur
 choisi (Fichier › Choisir l'éditeur PDF : éditeur intégré, application par défaut ou autre programme).
@@ -120,7 +129,8 @@ pdf_tools/
 │   ├── tool.py           # Tool, Param, registre, contexte (progression, annulation), mode lot
 │   ├── pages.py          # Analyse des plages de pages
 │   ├── pdfio.py          # Ouverture et enregistrement sûrs
-│   ├── editor.py         # Application des éléments posés dans l'éditeur intégré
+│   ├── editor.py         # Éditeur intégré : lecture et remplacement du texte existant, éléments ajoutés
+│   ├── fonts.py          # Reconnaissance et incorporation des polices
 │   └── tools/            # Un module par catégorie : organize, edit, convert, optimize, security, extract
 ├── data/                 # SQLite : schéma, migrations, dépôt (repository)
 ├── services/library.py   # Bibliothèque : fichiers ↔ catalogue
@@ -153,7 +163,7 @@ Sans ces logiciels, les outils concernés affichent un message expliquant commen
 
 ```bash
 pip install -r requirements-dev.txt
-pytest          # 199 tests : outils, sécurité, robustesse, base de données, CLI, interface
+pytest          # 227 tests : outils, sécurité, robustesse, base de données, CLI, interface
 ```
 
 ## Sécurité
@@ -166,9 +176,8 @@ Un audit de sécurité et de fonctionnement a été réalisé : voir [docs/AUDIT
 - les contenus non fiables sont échappés dans l'interface.
 
 ## Limites actuelles et feuille de route
-- **Édition directe du texte existant** (de type traitement de texte) : l'éditeur intégré ajoute du texte, des
-  images, des cadres et des caches. Il ne modifie pas encore le texte déjà présent dans le PDF : on le masque puis on
-  écrit par-dessus.
+- **Édition du texte existant** : elle se fait ligne par ligne ; le paragraphe ne se recompose pas si une ligne
+  s'allonge (Entrée permet d'aller à la ligne). Le texte des pages scannées, vertical ou incliné n'est pas modifiable.
 - **PDF → PowerPoint** : les diapositives sont des images fidèles et le texte est placé dans les notes.
   Elles ne sont pas encore modifiables élément par élément.
 - **Vérification des signatures** : l'intégrité est vérifiée hors ligne. La révocation (OCSP/CRL) n'est pas

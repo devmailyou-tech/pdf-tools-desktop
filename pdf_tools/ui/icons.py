@@ -16,12 +16,13 @@ ICON_FONTS = ("Segoe Fluent Icons", "Segoe MDL2 Assets")
 GLYPHS = {
     "library": ("\ue8f1", "▦"), "recent": ("\ue823", "◷"), "favorite": ("\ue734", "☆"),
     "viewer": ("\ue8a5", "▤"), "editor": ("\ue70f", "✎"), "tools": ("\ue90f", "⚙"), "history": ("\ue81c", "↺"),
-    "select": ("\ue8b0", "➚"), "text": ("\ue8d2", "T"), "image": ("\ueb9f", "▣"), "rect": ("\ue739", "▭"),
-    "undo": ("\ue7a7", "↶"), "delete": ("\ue74d", "✕"), "open": ("\ue8e5", "↗"), "save": ("\ue74e", "⤓"),
+    "select": ("\ue8ac", "I"), "text": ("\ue8d2", "T"), "image": ("\ueb9f", "▣"), "rect": ("\ue739", "▭"),
+    "undo": ("\ue7a7", "↶"), "redo": ("\ue7a6", "↷"), "delete": ("\ue74d", "✕"), "open": ("\ue8e5", "↗"), "save": ("\ue74e", "⤓"),
     "save_as": ("\ue792", "⤓"), "add": ("\ue710", "+"), "bold": ("\ue8dd", "B"), "italic": ("\ue8db", "I"),
     "prev": ("\ue76b", "‹"), "next": ("\ue76c", "›"), "zoom_in": ("\ue8a3", "+"), "zoom_out": ("\ue71f", "−"),
     "rotate": ("\ue7ad", "⟳"), "copy": ("\ue8c8", "⧉"), "search": ("\ue721", "⌕"), "up": ("\ue70e", "˄"),
     "down": ("\ue70d", "˅"),
+    "folder": ("\ue8f4", "▤"), "new": ("\ue7c3", "▢"), "rename": ("\ue8ac", "I"), "details": ("\ue946", "i"),
     "organize": ("\ue81e", "▤"), "convert": ("\ue8ab", "⇄"), "optimize": ("\ue945", "⚡"),
     "secure": ("\ue72e", "🔒"),
 }

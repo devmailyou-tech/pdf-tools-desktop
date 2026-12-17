@@ -20,6 +20,7 @@ from .editor import EditorPage
 from .external_editor import choose_editor, set_builtin_handler
 from .icons import icon
 from .library_page import LibraryPage
+from .responsive import ElidedLabel
 from .tool_dialog import ToolDialog
 from .tools_page import ToolsPage
 from .viewer import ViewerPage
@@ -30,6 +31,10 @@ NAV = [("library", "Bibliothèque", "library"), ("recent", "Récents", "recent")
        ("tools", "Outils PDF", "tools"), ("history", "Historique", "history")]
 
 
+COLLAPSE_WIDTH = 1040              # en dessous, la barre latérale se réduit aux icônes
+SIDEBAR_WIDTH, SIDEBAR_COLLAPSED = 224, 72
+
+
 class HistoryPage(QWidget):
     def __init__(self, library: Library) -> None:
         super().__init__()
@@ -37,12 +42,11 @@ class HistoryPage(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 20, 24, 20)
         head = QHBoxLayout()
-        title = QLabel("Historique des opérations")
+        title = ElidedLabel("Historique des opérations")
         title.setObjectName("PageTitle")
         clear = QPushButton("Effacer l'historique")
         clear.clicked.connect(self._clear)
-        head.addWidget(title)
-        head.addStretch()
+        head.addWidget(title, 1)
         head.addWidget(clear)
         self.table = QTableWidget(0, 6)
         self.table.setHorizontalHeaderLabels(["Date", "Outil", "Statut", "Entrées", "Résultats", "Durée"])
@@ -51,9 +55,17 @@ class HistoryPage(QWidget):
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.Stretch)
+        self.table.horizontalHeader().setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        self.table.setShowGrid(False)
+        self.table.setAlternatingRowColors(True)
         self.table.cellDoubleClicked.connect(self._open_output)
         layout.addLayout(head)
         layout.addWidget(self.table)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self.table.setColumnHidden(5, self.width() < 820)  # durée, puis fichiers d'entrée
+        self.table.setColumnHidden(3, self.width() < 680)
 
     def refresh(self) -> None:
         ops = self.library.repo.operations()
@@ -88,23 +100,27 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.library = library
         self.setWindowTitle(f"{APP_NAME}")
-        self.resize(1320, 840)
+        area = self.screen().availableGeometry()
+        self.resize(min(1320, area.width() - 40), min(840, area.height() - 60))
+        self.setMinimumSize(560, 440)
         self.setAcceptDrops(True)
 
         # --- Barre latérale ---
         sidebar = QWidget()
         sidebar.setObjectName("Sidebar")
-        sidebar.setFixedWidth(224)
+        self.sidebar = sidebar
         sl = QVBoxLayout(sidebar)
         sl.setContentsMargins(0, 0, 0, 12)
         brand = QHBoxLayout()
-        brand.setContentsMargins(18, 20, 16, 18)
+        brand.setContentsMargins(17, 20, 16, 18)
         brand.setSpacing(10)
         logo = QLabel("PDF")
         logo.setObjectName("Logo")
         logo.setAlignment(Qt.AlignCenter)
         logo.setFixedSize(38, 38)
-        names = QVBoxLayout()
+        self.brand_names = QWidget()
+        names = QVBoxLayout(self.brand_names)
+        names.setContentsMargins(0, 0, 0, 0)
         names.setSpacing(0)
         app_title = QLabel("PDF Tools")
         app_title.setObjectName("AppTitle")
@@ -113,20 +129,24 @@ class MainWindow(QMainWindow):
         names.addWidget(app_title)
         names.addWidget(subtitle)
         brand.addWidget(logo)
-        brand.addLayout(names)
+        brand.addWidget(self.brand_names)
         brand.addStretch()
         open_btn = QPushButton("Ouvrir un PDF")
         open_btn.setIcon(icon("add", "#FFFFFF", 16))
         open_btn.setObjectName("SidebarAction")
         open_btn.setCursor(Qt.PointingHandCursor)
+        open_btn.setToolTip("Ouvrir un PDF (Ctrl+O)")
         open_btn.clicked.connect(self.open_file)
+        self.open_btn = open_btn
         self.nav = QListWidget()
         self.nav.setCursor(Qt.PointingHandCursor)
         self.nav.setIconSize(QSize(18, 18))
+        self.nav.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         for _, label, icon_name in NAV:
             self.nav.addItem(QListWidgetItem(icon(icon_name, "#AEB4C2", selected="#FFFFFF"), label))
         footer = QLabel("100 % hors ligne · vos fichiers\nne quittent jamais votre ordinateur")
         footer.setObjectName("SidebarFooter")
+        self.footer = footer
         sl.addLayout(brand)
         sl.addWidget(open_btn)
         sl.addSpacing(10)
@@ -172,6 +192,21 @@ class MainWindow(QMainWindow):
         self._build_menus()
         self.statusBar().showMessage(f"{library.repo.count()} document(s) dans la bibliothèque")
         self.nav.setCurrentRow(0)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._collapse_sidebar(self.width() < COLLAPSE_WIDTH)
+
+    def _collapse_sidebar(self, collapsed: bool) -> None:
+        self.sidebar.setFixedWidth(SIDEBAR_COLLAPSED if collapsed else SIDEBAR_WIDTH)
+        self.brand_names.setVisible(not collapsed)
+        self.footer.setVisible(not collapsed)
+        self.open_btn.setText("" if collapsed else "Ouvrir un PDF")
+        for row, (_, label, _icon) in enumerate(NAV):
+            item = self.nav.item(row)
+            item.setText("" if collapsed else label)
+            item.setToolTip(label if collapsed else "")
+            item.setData(Qt.AccessibleTextRole, label)
 
     # --- Menus ---
     def _build_menus(self) -> None:

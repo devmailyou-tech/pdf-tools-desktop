@@ -46,12 +46,13 @@ class ToolsPage(QWidget):
     def __init__(self) -> None:
         super().__init__()
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 20)
+        layout.setContentsMargins(20, 16, 20, 16)
         title = QLabel("Tous les outils PDF")
         title.setObjectName("PageTitle")
         subtitle = QLabel("Tous les traitements sont effectués sur votre ordinateur : aucun document n'est "
                           "envoyé sur Internet.")
         subtitle.setObjectName("Muted")
+        subtitle.setWordWrap(True)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Rechercher un outil (ex. : fusionner, Word, mot de passe, OCR…)")
         self.search.setClearButtonEnabled(True)
@@ -95,7 +96,7 @@ class ToolsPage(QWidget):
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        cols = max(1, (self.width() - 60) // 240)
+        cols = max(1, (self.width() - 60) // 225)
         if cols != self._columns:
             self._columns = cols
             self._filter(self.search.text())
@@ -112,7 +113,7 @@ class ToolsPage(QWidget):
                 c.setVisible(c in visible)
             for i, c in enumerate(visible):
                 grid.addWidget(c, i // cols, i % cols)
-            for col in range(cols):
-                grid.setColumnStretch(col, 1)
+            for col in range(grid.columnCount()):  # les colonnes d'une disposition plus large sont neutralisées
+                grid.setColumnStretch(col, int(col < cols))
             header.setVisible(bool(visible))
             grid_host.setVisible(bool(visible))

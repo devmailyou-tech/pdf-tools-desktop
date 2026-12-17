@@ -117,7 +117,8 @@ class ToolDialog(QDialog):
         super().__init__(parent)
         self.tool, self.repo, self.run_handle = tool, repo, None
         self.setWindowTitle(tool.name)
-        self.resize(680, 780)
+        area = self.screen().availableGeometry()
+        self.resize(min(680, area.width() - 40), min(780, area.height() - 60))
         self.setAcceptDrops(True)
 
         root = QVBoxLayout(self)
@@ -138,7 +139,7 @@ class ToolDialog(QDialog):
             self.file_list = QListWidget()
             self.file_list.setDragDropMode(QAbstractItemView.InternalMove)
             self.file_list.setSelectionMode(QAbstractItemView.ExtendedSelection)
-            self.file_list.setMinimumHeight(80)
+            self.file_list.setMinimumHeight(60)
             self.file_list.setMaximumHeight(140 if tool.params else 260)
             root.addWidget(self.file_list)
             row = QHBoxLayout()
@@ -190,6 +191,9 @@ class ToolDialog(QDialog):
             scroll.setWidgetResizable(True)
             scroll.setWidget(form_host)
             scroll.setFrameShape(QScrollArea.NoFrame)
+            scroll.setObjectName("ToolsScroll")  # fond transparent
+            form_host.setObjectName("ToolsHost")
+            scroll.setMinimumHeight(min(form_host.sizeHint().height(), 120))
             root.addWidget(scroll, 1)
 
         # --- Sortie ---
