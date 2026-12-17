@@ -38,39 +38,15 @@ jobs:
       - name: Tests (sous Windows)
         run: pytest -q -p no:cacheprovider
 
-      - name: Construire l'exécutable
-        run: python packaging/build.py
-
-      - name: Vérifier l'exécutable
+      - name: Inno Setup
         shell: pwsh
         run: |
-          $exe = "dist\PDF Tools Desktop\PDF Tools Desktop.exe"
-          if (-not (Test-Path $exe)) { throw "Exécutable introuvable" }
-          # Test fonctionnel du binaire : création d'un PDF puis rotation via le mode ligne de commande
-          python -c "import pymupdf; d=pymupdf.open(); d.new_page().insert_text((72,72),'test'); d.save('smoke.pdf')"
-          $p = Start-Process -FilePath $exe -ArgumentList '--cli','run','rotate','smoke.pdf','-o','smoke_out' -Wait -PassThru -NoNewWindow
-          if ($p.ExitCode -ne 0) { throw "L'exécutable a échoué (code $($p.ExitCode))" }
-          if (-not (Test-Path "smoke_out\smoke_rotation90.pdf")) { throw "Aucun fichier produit" }
-          Write-Host "Exécutable OK"
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
 
-      - name: Version
-        id: ver
-        shell: pwsh
+      - name: Construire, vérifier et empaqueter
         run: |
-          $v = python -c "import pdf_tools; print(pdf_tools.__version__)"
-          "version=$v" >> $env:GITHUB_OUTPUT
-
-      - name: Installateur (Inno Setup)
-        shell: pwsh
-        run: |
-          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) { choco install innosetup -y --no-progress }
-          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
-          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
-          & $iscc "/DAppVersion=${{ steps.ver.outputs.version }}" packaging\installer.iss
-
-      - name: Version portable (.zip)
-        shell: pwsh
-        run: Compress-Archive -Path "dist\PDF Tools Desktop" -DestinationPath "dist\PDF-Tools-Desktop-Portable-${{ steps.ver.outputs.version }}.zip"
+          python packaging/build.py
+          if (-not (Test-Path "dist\PDF-Tools-Desktop-Setup-*.exe")) { throw "Installateur non créé" }
 
       - uses: actions/upload-artifact@v4
         with:

@@ -5,6 +5,7 @@ ce qui permet d'ajouter un outil sans toucher à l'UI (architecture modulaire).
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable
@@ -46,6 +47,8 @@ class Param:
     help: str = ""
     required: bool = False
     file_filter: str = ""  # pour kind == "file"
+    # (autre paramètre, valeurs) : champ utile seulement pour ces valeurs, masqué sinon dans le formulaire.
+    visible_when: tuple[str, tuple[str, ...]] | None = None
 
 
 @dataclass
@@ -69,10 +72,25 @@ class ToolContext:
         name = f"{stem}_{suffix}" if suffix else stem
         return unique_path(self.output_dir / f"{name}{ext}")
 
+    def named_output(self, name: str, default: str, ext: str = ".pdf") -> Path:
+        """Chemin de sortie unique pour un nom saisi par l'utilisateur (points conservés, signes interdits remplacés)."""
+        name = name.strip()
+        if name.lower().endswith(ext):
+            name = name[:-len(ext)]
+        return unique_path(self.output_dir / f"{safe_filename(name) or default}{ext}")
+
     def output_subdir(self, source: Path | str, suffix: str) -> Path:
         path = unique_path(self.output_dir / f"{Path(source).stem}_{suffix}")
         path.mkdir(parents=True, exist_ok=True)
         return path
+
+
+def safe_filename(name: str) -> str:
+    """« Facture 01/2026: A » -> « Facture 01-2026- A » : nom accepté par Windows, macOS et Linux."""
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "-", name).strip(" .")[:150].rstrip(" .")
+    if re.fullmatch(r"(?i)(con|prn|aux|nul|com\d|lpt\d)(\..*)?", name):
+        name = f"_{name}"  # noms réservés par Windows
+    return name
 
 
 def unique_path(path: Path) -> Path:
@@ -99,6 +117,8 @@ class Tool:
     input_mode: str = "single"
     accepts: tuple[str, ...] = PDF_EXT
     min_inputs: int = 1
+    # Renvoie ce qu'il manque sur ce poste pour que l'outil fonctionne (« LibreOffice »…), ou None.
+    missing: Callable[[], str | None] = lambda: None
 
     def defaults(self) -> dict[str, Any]:
         return {p.name: p.default for p in self.params}
@@ -169,7 +189,8 @@ class Tool:
             if not outputs:
                 raise ToolError("Aucun fichier n'a pu être traité :\n" + "\n".join(failures))
             ctx.warnings.extend(f"Ignoré — {f}" for f in failures)
-        ctx.progress(1.0, "Terminé" if not failures else f"Terminé avec {len(failures)} fichier(s) ignoré(s)")
+        # Sans échec, le dernier message de l'outil (ex. « 970 Ko → 97 Ko ») reste affiché.
+        ctx.progress(1.0, f"Terminé avec {len(failures)} fichier(s) ignoré(s)" if failures else "")
         return outputs
 
     def _call(self, ctx: ToolContext, inputs: list[Path], values: dict[str, Any]) -> list[Path]:
@@ -220,11 +241,12 @@ registry = ToolRegistry()
 
 
 def tool(id: str, name: str, category: str, description: str, *, params: list[Param] | None = None,
-         input_mode: str = "single", accepts: tuple[str, ...] = PDF_EXT, min_inputs: int = 1):
+         input_mode: str = "single", accepts: tuple[str, ...] = PDF_EXT, min_inputs: int = 1,
+         missing: Callable[[], str | None] = lambda: None):
     """Décorateur d'enregistrement : `func(ctx, inputs, **params) -> list[Path]`."""
     def decorator(func):
         registry.register(Tool(id, name, category, description, func, params or [],
-                               input_mode, accepts, min_inputs))
+                               input_mode, accepts, min_inputs, missing))
         return func
     return decorator
 

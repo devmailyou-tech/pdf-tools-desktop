@@ -171,3 +171,65 @@ def test_external_editor_uses_chosen_program(app, window, sample_pdf, tmp_path, 
 
     monkeypatch.setattr(ee.QProcess, "startDetached", lambda prog, args: (False, 0))
     assert ee.open_in_editor([sample_pdf], repo) == [sample_pdf.name]
+
+
+# --- Fenêtre d'outil et catalogue -----------------------------------------------------------------
+
+def test_dialog_only_shows_useful_fields(app):
+    from pdf_tools.core import registry
+    from pdf_tools.ui.tool_dialog import ToolDialog
+
+    dialog = ToolDialog(registry.get("split"), [])
+    fields = {p.name: f for p, f in dialog.form._fields}
+    assert not fields["every"].isHidden() and fields["ranges"].isHidden()
+    dialog.form.editors["mode"].setCurrentText("Par plages")
+    assert fields["every"].isHidden() and not fields["ranges"].isHidden()
+
+
+def test_dialog_explains_what_is_missing_before_running(app, sample_pdf, tmp_path):
+    from pdf_tools.core import registry
+    from pdf_tools.ui.tool_dialog import ToolDialog
+
+    dialog = ToolDialog(registry.get("remove_pages"), [])
+    dialog.start()
+    assert "Ajoutez un fichier" in dialog.status.text() and dialog.run_handle is None
+    dialog._add_paths([tmp_path / "image.png"])
+    assert "image.png" in dialog.status.text() and not dialog.files()
+    dialog._add_paths([sample_pdf])
+    dialog.start()
+    assert "Pages à supprimer" in dialog.status.text() and dialog.run_handle is None
+
+
+def test_result_opens_in_viewer(app, window, sample_pdf, tmp_path):
+    from pdf_tools.core import registry
+    from pdf_tools.ui.tool_dialog import ToolDialog
+
+    dialog = ToolDialog(registry.get("reverse"), [sample_pdf], repo=window.library.repo, parent=window)
+    dialog.open_requested.connect(window.open_in_viewer)
+    dialog.out_edit.setText(str(tmp_path / "sortie"))
+    dialog.start()
+    assert wait(app, lambda: not dialog.is_running())
+    assert not dialog.open_btn.isHidden() and dialog.status.property("kind") == "ok"
+    dialog.open_btn.click()
+    assert window.stack.currentWidget() is window.viewer_page
+
+
+def test_tool_catalogue_search(app, window):
+    page = window.tools_page
+    for query, expected in (("decouper", "split"), ("MOT DE PASSE", "protect"), ("docx", "pdf_to_word")):
+        page.search.setText(query)
+        assert expected in [c.tool.id for c in page.visible_cards()]
+    page.search.setText("zzzz")
+    assert not page.visible_cards() and not page.empty.isHidden()
+    page.search.clear()
+    page.chips.buttons()[1].click()
+    assert {c.tool.category for c in page.visible_cards()} == {"Organiser"}
+
+
+def test_every_tool_has_its_own_icon(app):
+    from pdf_tools.core import registry
+    from pdf_tools.ui.icons import GLYPHS, TOOL_ICONS, TOOL_LABELS, tool_badge
+
+    for tool in registry.all():
+        assert tool.id in TOOL_LABELS or TOOL_ICONS[tool.id] in GLYPHS
+        assert not tool_badge(tool.id, tool.category).isNull()

@@ -12,31 +12,25 @@ chcp 65001 >nul
 
 where python >nul 2>&1 || (echo [ERREUR] Python est introuvable. Installez-le depuis python.org & pause & exit /b 1)
 
-echo [1/4] Creation de l'environnement virtuel...
+echo [1/3] Creation de l'environnement virtuel...
 if not exist .venv-win python -m venv .venv-win || goto :error
 call .venv-win\Scripts\activate.bat
 
-echo [2/4] Installation des dependances (quelques minutes la premiere fois)...
+echo [2/3] Installation des dependances (quelques minutes la premiere fois)...
 python -m pip install --upgrade pip >nul
 pip install -r requirements-dev.txt || goto :error
 
-echo [3/4] Construction de l'executable...
+echo [3/3] Construction, verification et creation des fichiers a distribuer...
 python packaging\build.py || goto :error
-
-echo [4/4] Installateur...
-set ISCC="%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe"
-if exist %ISCC% (
-    %ISCC% packaging\installer.iss || goto :error
-    echo Installateur : dist\PDF-Tools-Desktop-Setup-0.1.0.exe
-) else (
-    echo Inno Setup non installe : installateur ignore ^(l'executable fonctionne quand meme^).
-)
 
 echo.
 echo ===========================================================
-echo  TERMINE. Application : dist\PDF Tools Desktop\PDF Tools Desktop.exe
+echo  TERMINE. Pour un autre PC, copiez UN de ces fichiers du dossier dist :
+echo    - PDF-Tools-Desktop-Setup-....exe     : installateur
+echo    - PDF-Tools-Desktop-Portable-....zip  : a decompresser entierement
+echo  Le fichier "PDF Tools Desktop.exe" ne fonctionne pas seul.
 echo ===========================================================
-start "" "dist\PDF Tools Desktop"
+start "" "dist"
 pause
 exit /b 0
 

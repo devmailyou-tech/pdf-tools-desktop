@@ -21,8 +21,15 @@ def _save_optimized(doc: pymupdf.Document, target) -> None:
 
 def _report(ctx, before: int, after_path) -> None:
     after = after_path.stat().st_size
-    gain = 100 * (1 - after / before) if before else 0
-    ctx.progress(1.0, f"{before / 1024:.0f} Ko → {after / 1024:.0f} Ko ({gain:+.0f} % de réduction)")
+    change = 100 * (after / before - 1) if before else 0
+    ctx.progress(1.0, f"{_size(before)} → {_size(after)} ({change:+.0f} %)".replace("-", "−"))
+
+
+def _size(octets: int) -> str:
+    ko = octets / 1024
+    if ko >= 1024:
+        return f"{ko / 1024:.1f} Mo".replace(".", ",")
+    return f"{ko:.0f} Ko" if ko >= 10 else f"{ko:.1f} Ko".replace(".", ",")
 
 
 @tool("compress", "Compresser le PDF", OPTIMIZE,

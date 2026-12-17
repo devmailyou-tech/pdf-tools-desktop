@@ -5,13 +5,18 @@ import csv
 import json
 import os
 import shutil
+import sys
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
 import pymupdf
 
+from .. import windows
+from ..fonts import font_file, subset_font
 from ..pages import parse_pages
-from ..pdfio import COPY, open_pdf, render_page, save_pdf
+from ..pdfio import COPY, open_pdf, render_page, safe_dpi, save_pdf
+from ..textdraw import is_rtl
 from ..tool import EXTRACT, Param, ToolError, tool
 from .convert import extract_tables, write_xlsx
 from .organize import PAGES_HELP
@@ -56,7 +61,9 @@ def _require_tesseract(lang: str) -> str:
 
 @tool("ocr", "OCR : rendre un PDF scanné consultable", EXTRACT,
       "Reconnaît le texte des pages numérisées et ajoute une couche de texte invisible : "
-      "le PDF devient consultable, sélectionnable et copiable. Traitement local via Tesseract.",
+      "le PDF devient consultable, sélectionnable et copiable. Traitement local, avec Tesseract s'il est installé, "
+      "sinon avec la reconnaissance de texte de Windows.",
+      missing=lambda: None if tessdata_dir() or sys.platform == "win32" else "Tesseract",
       params=[
           Param("language", "Langue du document", "choice", "Français", choices=tuple(OCR_LANGS)),
           Param("dpi", "Résolution d'analyse (DPI)", "int", 300, minimum=150, maximum=600),
@@ -65,8 +72,10 @@ def _require_tesseract(lang: str) -> str:
       ])
 def ocr(ctx, inputs, language, dpi, skip_text_pages, pages):
     lang = OCR_LANGS[language]
-    tessdata = _require_tesseract(lang)
     src = inputs[0]
+    if not tessdata_dir() and windows.ocr_languages():
+        return _windows_ocr(ctx, src, language, dpi, skip_text_pages, pages)
+    tessdata = _require_tesseract(lang)
     out = pymupdf.open()
     with open_pdf(src) as doc:
         targets = set(parse_pages(pages, doc.page_count))
@@ -86,6 +95,71 @@ def ocr(ctx, inputs, language, dpi, skip_text_pages, pages):
         save_pdf(out, target)
         out.close()
     return [target]
+
+
+_WINDOWS_LANGS = {"fra": "fr", "eng": "en", "ara": "ar", "spa": "es", "deu": "de"}
+
+
+def _windows_language(language: str) -> str:
+    """Langue du moteur de Windows, qui n'en traite qu'une à la fois : « Français + Anglais » s'analyse en
+    français (même alphabet), mais « Français + Arabe » est hors de sa portée."""
+    codes = [_WINDOWS_LANGS[c] for c in OCR_LANGS[language].split("+")]
+    if "ar" in codes and len(codes) > 1:
+        raise ToolError("La reconnaissance de texte de Windows ne mélange pas français et arabe. Choisissez la langue "
+                        "principale du document, ou installez Tesseract (github.com/UB-Mannheim/tesseract).")
+    for code in codes:
+        tag = next((t for t in windows.ocr_languages() if t.lower().split("-")[0] == code), None)
+        if tag:
+            return tag
+    raise ToolError(f"La langue « {language} » n'est pas installée dans Windows. Ajoutez-la dans Paramètres > Heure et "
+                    "langue > Langue (option « Reconnaissance optique de caractères »), ou installez Tesseract.")
+
+
+def _windows_ocr(ctx, src: Path, language: str, dpi: int, skip_text_pages: bool, pages: str) -> list[Path]:
+    """Ajoute le texte reconnu par Windows, invisible, au-dessus des pages d'origine (qui restent intactes)."""
+    tag = _windows_language(language)
+    with open_pdf(src) as doc, tempfile.TemporaryDirectory() as tmp:
+        targets = [i for i in parse_pages(pages, doc.page_count)
+                   if not (skip_text_pages and doc[i].get_text().strip())]
+        found: dict[int, tuple[float, list[dict]]] = {}
+        for k, i in enumerate(targets):
+            ctx.step(k, len(targets), f"OCR page {i + 1}/{doc.page_count}")
+            page = doc[i]
+            limit = (windows.OCR_MAX_SIDE - 10) * 72 / max(page.rect.width, page.rect.height)
+            used = max(1, int(min(safe_dpi(page, dpi), limit)))
+            image = Path(tmp) / f"{i}.png"
+            render_page(page, used, alpha=False).save(str(image))
+            words = windows.ocr_image(image, tag)
+            image.unlink()
+            if words:
+                found[i] = 72 / used, words
+        if found:
+            _write_hidden_words(doc, found)
+        else:
+            ctx.warn("Aucun texte reconnu : pages déjà consultables, vides ou illisibles.")
+        return [save_pdf(doc, ctx.output_path(src, "ocr"))]
+
+
+def _write_hidden_words(doc: pymupdf.Document, found: dict[int, tuple[float, list[dict]]]) -> None:
+    """`found` : page -> (points par pixel, mots situés en pixels dans le repère visuel)."""
+    chars = {c for _, words in found.values() for w in words for c in w["t"]}
+    data = subset_font(font_file("Sans serif"), "".join(sorted(chars | {" "})))
+    font = pymupdf.Font(fontbuffer=data)
+    for i, (scale, words) in found.items():
+        page = doc[i]
+        if not page.is_wrapped:
+            page.wrap_contents()
+        page.insert_font(fontname="OcrText", fontbuffer=data)
+        for w in words:
+            # Dans un PDF, les lettres se suivent de gauche à droite, même pour l'arabe.
+            text = w["t"][::-1] if is_rtl(w["t"]) else w["t"]
+            size = max(1.0, w["h"] * scale)
+            start = pymupdf.Point(w["x"] * scale, (w["y"] + w["h"] * 0.82) * scale) * page.derotation_matrix
+            stretch = w["w"] * scale / (font.text_length(text, size) or 1)
+            # Étiré le long de la ligne : la sélection recouvre exactement le mot imprimé.
+            matrix = pymupdf.Matrix(1, stretch) if page.rotation in (90, 270) else pymupdf.Matrix(stretch, 1)
+            page.insert_text(start, text + " ", fontname="OcrText", fontsize=size, rotate=page.rotation,
+                             render_mode=3, morph=(start, matrix))
 
 
 @tool("extract_images", "Extraire les images", EXTRACT,
@@ -117,10 +191,17 @@ def extract_images(ctx, inputs, min_size, pages):
                     continue
                 if info.get("smask"):  # image avec transparence : on recompose en PNG
                     pix = pymupdf.Pixmap(doc, xref)
+                    if pix.alpha:
+                        pix = pymupdf.Pixmap(pix, 0)
+                    if pix.colorspace is None or pix.colorspace.n > 3:  # le PNG ne connaît pas le CMJN
+                        pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
                     try:
-                        pix = pymupdf.Pixmap(pix, pymupdf.Pixmap(doc, info["smask"]))
+                        mask = pymupdf.Pixmap(doc, info["smask"])
+                        if (mask.width, mask.height) != (pix.width, pix.height):
+                            mask = pymupdf.Pixmap(mask, pix.width, pix.height, None)
+                        pix = pymupdf.Pixmap(pix, mask)
                     except Exception:
-                        pass
+                        ctx.warn(f"Transparence de l'image {xref} (page {p + 1}) non récupérée.")
                     target = folder / f"page{p + 1:03d}_img{xref}.png"
                     pix.save(str(target))
                 else:
@@ -164,23 +245,35 @@ def search_document(doc: pymupdf.Document, query: str, *, case_sensitive: bool =
                     whole_word: bool = False) -> list[dict]:
     """Recherche plein texte ; renvoie page, rectangles et extrait de contexte."""
     hits = []
-    q = query if case_sensitive else query.lower()
     for page in doc:
         rects = page.search_for(query)
         if not rects:
             continue
+        lines = [[c for s in line["spans"] for c in s["chars"]] for block in page.get_text("rawdict")["blocks"]
+                 for line in block.get("lines", ())] if case_sensitive or whole_word else []
         for r in rects:
+            before, text, after = _hit_text(lines, r)
+            # `text` n'est qu'une partie de la requête quand l'occurrence court sur deux lignes.
+            if case_sensitive and text and " ".join(text.split()) not in " ".join(query.split()):
+                continue
+            if whole_word and (before.isalnum() or after.isalnum()):
+                continue
             line_rect = pymupdf.Rect(page.rect.x0, r.y0 - 1, page.rect.x1, r.y1 + 1)
             context = " ".join(page.get_textbox(line_rect).split())
-            text = context if case_sensitive else context.lower()
-            if case_sensitive and query not in context:
-                continue
-            if whole_word:
-                import re
-                if not re.search(rf"(?<!\w){re.escape(q)}(?!\w)", text):
-                    continue
             hits.append({"page": page.number + 1, "rect": tuple(round(v, 1) for v in r), "context": context})
     return hits
+
+
+def _hit_text(lines: list[list[dict]], rect: pymupdf.Rect) -> tuple[str, str, str]:
+    """(caractère précédent, texte trouvé, caractère suivant) pour un résultat de recherche."""
+    for chars in lines:
+        inside = [k for k, c in enumerate(chars)
+                  if pymupdf.Point((c["bbox"][0] + c["bbox"][2]) / 2, (c["bbox"][1] + c["bbox"][3]) / 2) in rect]
+        if inside:
+            first, last = inside[0], inside[-1]
+            return (chars[first - 1]["c"] if first else "", "".join(c["c"] for c in chars[first:last + 1]),
+                    chars[last + 1]["c"] if last + 1 < len(chars) else "")
+    return "", "", ""
 
 
 @tool("search_pdf", "Rechercher dans le PDF", EXTRACT,

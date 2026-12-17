@@ -8,9 +8,9 @@ from __future__ import annotations
 from functools import lru_cache
 
 from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPainter, QPixmap
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetrics, QIcon, QPainter, QPixmap
 
-from .theme import ACCENT, INK
+from .theme import ACCENT, CATEGORY_COLORS, INK
 
 ICON_FONTS = ("Segoe Fluent Icons", "Segoe MDL2 Assets")
 GLYPHS = {
@@ -25,6 +25,29 @@ GLYPHS = {
     "folder": ("\ue8f4", "▤"), "new": ("\ue7c3", "▢"), "rename": ("\ue8ac", "I"), "details": ("\ue946", "i"),
     "organize": ("\ue81e", "▤"), "convert": ("\ue8ab", "⇄"), "optimize": ("\ue945", "⚡"),
     "secure": ("\ue72e", "🔒"),
+    "cut": ("\ue8c6", "✂"), "extract": ("\ue78b", "↥"), "arrange": ("\ueca5", "▦"), "swap": ("\ue8cb", "⇅"),
+    "brush": ("\ue771", "✎"), "highlight": ("\ue7e6", "▰"), "comment": ("\ue90a", "✉"), "crop": ("\ue7a8", "⌗"),
+    "pictures": ("\ue7aa", "▣"), "web": ("\ue774", "◍"), "shrink": ("\ue73f", "⤡"), "clean": ("\uea99", "✧"),
+    "photo_search": ("\ue7c5", "▣"), "unlock": ("\ue785", "🔓"), "eraser": ("\ue75c", "⌫"), "tag": ("\ue8ec", "⌂"),
+    "hidden": ("\ued1a", "■"), "sign": ("\uee56", "✍"), "certificate": ("\ueb95", "✪"), "verify": ("\ue9d5", "✓"),
+    "scan": ("\ue8fe", "⎙"), "download": ("\ue896", "↓"), "table": ("\ue80a", "▦"),
+}
+# Outil -> icône, ou court texte pour les formats (plus parlant qu'un dessin), avec sa couleur éventuelle.
+_WORD, _EXCEL, _POWERPOINT = ("W", "#2B579A"), ("X", "#217346"), ("P", "#C43E1C")
+TOOL_LABELS = {
+    "pdf_to_images": ("JPG", None), "pdf_to_txt": ("TXT", None), "page_numbers": ("1 2 3", None),
+    "pdf_to_word": _WORD, "word_to_pdf": _WORD, "pdf_to_excel": _EXCEL, "excel_to_pdf": _EXCEL,
+    "pdf_to_powerpoint": _POWERPOINT, "powerpoint_to_pdf": _POWERPOINT,
+}
+TOOL_ICONS = {
+    "merge": "organize", "split": "cut", "remove_pages": "delete", "extract_pages": "extract", "organize": "arrange",
+    "reverse": "swap", "rotate": "rotate", "duplicate_pages": "copy", "add_text": "text", "add_image": "image",
+    "watermark": "brush", "highlight": "highlight", "add_note": "comment", "crop": "crop",
+    "images_to_pdf": "pictures", "html_to_pdf": "web", "compress": "shrink", "optimize_images": "image",
+    "clean_pdf": "clean", "linearize": "optimize", "protect": "secure", "unlock": "unlock",
+    "remove_metadata": "eraser", "edit_metadata": "tag", "redact": "hidden", "sign_visual": "sign",
+    "sign_digital": "certificate", "verify_signature": "verify", "ocr": "scan", "extract_images": "photo_search",
+    "extract_tables": "table", "search_pdf": "search", "extract_metadata": "details",
 }
 CATEGORY_ICON_NAMES = {"Organiser": "organize", "Modifier": "editor", "Convertir": "convert",
                        "Optimiser": "optimize", "Sécuriser": "secure", "OCR et extraction": "search"}
@@ -52,6 +75,8 @@ def _draw(name: str, color: str, size: int) -> QPixmap:
     else:
         glyph, fallback = GLYPHS[name]
         family = _icon_font()
+        if family and not QFontMetrics(QFont(family)).inFont(glyph):
+            family = None  # dessin absent de l'ancienne police de Windows 10
         font = QFont(family) if family else QFont()
         font.setPixelSize(round(size * (0.8 if family else 0.9)))
         p.setFont(font)
@@ -74,7 +99,7 @@ def icon(name: str, color: str = INK, size: int = 18, *, selected: str | None = 
     return ic
 
 
-def badge(name: str, color: str, size: int = 34) -> QPixmap:
+def badge(name: str, color: str, size: int = 34, label: str = "") -> QPixmap:
     """Pastille arrondie teintée avec l'icône au centre (cartes d'outils, catégories)."""
     scale = 2
     pix = QPixmap(size * scale, size * scale)
@@ -87,11 +112,29 @@ def badge(name: str, color: str, size: int = 34) -> QPixmap:
     p.setPen(Qt.NoPen)
     p.setBrush(tint)
     p.drawRoundedRect(QRectF(0, 0, size, size), size * 0.28, size * 0.28)
+    if label:
+        font = QFont()
+        font.setPixelSize(round(size * (0.5 if len(label) == 1 else 0.3)))
+        font.setWeight(QFont.Bold)
+        p.setFont(font)
+        p.setPen(QColor(color))
+        p.drawText(QRectF(0, 0, size, size), Qt.AlignCenter, label)
+        p.end()
+        return pix
     inner = round(size * 0.58)
     offset = (size - inner) / 2
     p.drawPixmap(QRectF(offset, offset, inner, inner), _draw(name, color, inner), QRectF(0, 0, inner * 2, inner * 2))
     p.end()
     return pix
+
+
+def tool_badge(tool_id: str, category: str, size: int = 34) -> QPixmap:
+    """Pastille propre à un outil (celle de sa catégorie s'il n'en a pas)."""
+    color = CATEGORY_COLORS.get(category, ACCENT)
+    if tool_id in TOOL_LABELS:
+        label, own = TOOL_LABELS[tool_id]
+        return badge("", own or color, size, label)
+    return badge(TOOL_ICONS.get(tool_id) or CATEGORY_ICON_NAMES.get(category, "tools"), color, size)
 
 
 def tool_icon(name: str) -> QIcon:

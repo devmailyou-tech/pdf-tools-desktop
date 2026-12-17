@@ -1,7 +1,9 @@
 """C. Convertir : PDF ⇄ Word, Excel, PowerPoint, images, HTML, texte."""
 from __future__ import annotations
 
+import io
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -9,8 +11,10 @@ from pathlib import Path
 
 import pymupdf
 
+from .. import windows
+from ..images import load_images
 from ..pages import parse_pages
-from ..pdfio import COPY, check_image_size, open_pdf, render_page, save_pdf
+from ..pdfio import COPY, open_pdf, render_page, save_pdf
 from ..tool import CONVERT, HTML_EXT, IMAGE_EXT, Param, ToolError, tool, unique_path
 from .organize import PAGES_HELP
 
@@ -22,7 +26,7 @@ PAPER = {"A4": pymupdf.paper_size("a4"), "Lettre US": pymupdf.paper_size("letter
       params=[
           Param("fmt", "Format", "choice", "PNG", choices=("PNG", "JPG")),
           Param("dpi", "Résolution (DPI)", "int", 150, minimum=36, maximum=600),
-          Param("quality", "Qualité JPG", "int", 90, minimum=10, maximum=100),
+          Param("quality", "Qualité JPG", "int", 90, minimum=10, maximum=100, visible_when=("fmt", ("JPG",))),
           Param("pages", "Pages", "pages", "", help=PAGES_HELP),
       ])
 def pdf_to_images(ctx, inputs, fmt, dpi, quality, pages):
@@ -49,7 +53,8 @@ def pdf_to_images(ctx, inputs, fmt, dpi, quality, pages):
       params=[
           Param("page_size", "Format de page", "choice", "Taille de l'image",
                 choices=("Taille de l'image", *PAPER)),
-          Param("orientation", "Orientation", "choice", "Automatique", choices=("Automatique", "Portrait", "Paysage")),
+          Param("orientation", "Orientation", "choice", "Automatique", choices=("Automatique", "Portrait", "Paysage"),
+                visible_when=("page_size", tuple(PAPER))),
           Param("margin", "Marge (pt)", "float", 0, minimum=0, maximum=200),
           Param("output_name", "Nom du PDF", default="images"),
       ])
@@ -57,24 +62,18 @@ def images_to_pdf(ctx, inputs, page_size, orientation, margin, output_name):
     out = pymupdf.open()
     for i, img_path in enumerate(inputs):
         ctx.step(i, len(inputs), f"Ajout de {img_path.name}")
-        check_image_size(img_path)
-        try:
-            pix = pymupdf.Pixmap(str(img_path))
-        except Exception as exc:
-            raise ToolError(f"Image illisible : {img_path.name} ({exc})") from exc
-        iw, ih = pix.width * 72 / (pix.xres or 96), pix.height * 72 / (pix.yres or 96)
-        if page_size == "Taille de l'image":
-            w, h = iw + 2 * margin, ih + 2 * margin
-        else:
-            w, h = PAPER[page_size]
-            landscape = orientation == "Paysage" or (orientation == "Automatique" and iw > ih)
-            if landscape:
-                w, h = max(w, h), min(w, h)
-        page = out.new_page(width=w, height=h)
-        if pix.alpha:
-            pix = pymupdf.Pixmap(pix, 0)
-        page.insert_image(page.rect + (margin, margin, -margin, -margin), pixmap=pix, keep_proportion=True)
-    target = ctx.output_path(output_name or "images", "")
+        for image in load_images(img_path, all_frames=True):
+            iw, ih = image.width * 72 / image.dpi, image.height * 72 / image.dpi
+            if page_size == "Taille de l'image":
+                w, h = iw + 2 * margin, ih + 2 * margin
+            else:
+                w, h = PAPER[page_size]
+                landscape = orientation == "Paysage" or (orientation == "Automatique" and iw > ih)
+                if landscape:
+                    w, h = max(w, h), min(w, h)
+            page = out.new_page(width=w, height=h)
+            page.insert_image(page.rect + (margin, margin, -margin, -margin), stream=image.data, keep_proportion=True)
+    target = ctx.named_output(output_name, "images")
     save_pdf(out, target)
     out.close()
     return [target]
@@ -89,6 +88,10 @@ def pdf_to_word(ctx, inputs, pages):
     src = inputs[0]
     with open_pdf(src, need=COPY) as doc:
         targets = parse_pages(pages, doc.page_count)
+        sideways = [str(p + 1) for p in targets if _is_sideways(doc[p])]
+    if sideways:
+        ctx.warn(f"Page(s) {', '.join(sideways)} : le texte couché ou à l'envers n'est pas repris dans Word. "
+                 "Redressez ces pages avec « Faire pivoter des pages » puis recommencez.")
     target = ctx.output_path(src, "", ".docx")
     ctx.progress(0.05, "Analyse de la mise en page…")
     import logging
@@ -102,6 +105,14 @@ def pdf_to_word(ctx, inputs, pages):
     finally:
         cv.close()
     return [target]
+
+
+def _is_sideways(page: pymupdf.Page) -> bool:
+    """Vrai si la plupart des lignes ne se lisent pas horizontalement à l'écran."""
+    dirs = [pymupdf.Point(line["dir"]) * pymupdf.Matrix(page.rotation_matrix.a, page.rotation_matrix.b, page.rotation_matrix.c,
+                                                        page.rotation_matrix.d, 0, 0)
+            for b in page.get_text("dict")["blocks"] for line in b.get("lines", ())]
+    return sum(d.x < 0.9 for d in dirs) * 2 > len(dirs)
 
 
 def _page_tables(page: pymupdf.Page) -> list[list[list[str]]]:
@@ -165,8 +176,14 @@ def write_xlsx(path: Path, sheets: list[tuple[str, list[list[str]]]]) -> None:
             k += 1
         used.add(name)
         ws = wb.create_sheet(name)
-        for row in rows:
-            ws.append([_cell(v) for v in row])
+        for r, row in enumerate(rows, 1):
+            for c, text in enumerate(row, 1):
+                value, number_format = _cell(text)
+                cell = ws.cell(r, c, value)
+                if number_format:
+                    cell.number_format = number_format
+                elif value:
+                    cell.data_type = "s"  # « =1+1 » ou « #N/A » écrits dans un PDF sont du texte, pas une formule
         if rows:
             for cell in ws[1]:
                 cell.font = Font(bold=True)
@@ -176,17 +193,30 @@ def write_xlsx(path: Path, sheets: list[tuple[str, list[list[str]]]]) -> None:
     wb.save(str(path))
 
 
-def _cell(value: str):
-    """Convertit les nombres (format français ou anglais) pour qu'Excel puisse calculer."""
-    v = value.replace("\n", " ").strip()
-    candidate = v.replace("\u00a0", "").replace(" ", "")
-    for attempt in (candidate, candidate.replace(",", ".")):
-        try:
-            if attempt and attempt.count(".") <= 1:
-                return int(attempt) if attempt.lstrip("-").isdigit() else float(attempt)
-        except ValueError:
-            continue
-    return v
+# Nombres reconnus, au format français ou anglais. Tout le reste demeure du texte : un code « 00123 », un
+# téléphone « 06 12 34 56 78 » ou une référence « 1e5 » perdraient leur sens en devenant des nombres.
+_PLAIN = re.compile(r"-?(?:0|[1-9]\d*)(?:[.,]\d+)?")
+_GROUPED = re.compile(r"-?[1-9]\d{0,2}(?:( )\d{3}(?: \d{3})*(?:[.,]\d+)?"
+                      r"|(,)\d{3}(?:,\d{3})*\.\d+|(\.)\d{3}(?:\.\d{3})*,\d+)")
+
+
+def _cell(value: str) -> tuple[str | int | float, str | None]:
+    """(valeur, format Excel) : les nombres deviennent calculables en gardant leur présentation."""
+    from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+
+    text = ILLEGAL_CHARACTERS_RE.sub("", value.replace("\n", " ")).strip()
+    number = re.sub(r"[\u00a0\u202f\u2009]", " ", text).replace("\u2212", "-")
+    grouped = _GROUPED.fullmatch(number)
+    if grouped:
+        number = number.replace(next(g for g in grouped.groups() if g), "")
+    elif not _PLAIN.fullmatch(number):
+        return text, None
+    number = number.replace(",", ".")
+    whole, _, decimals = number.partition(".")
+    if len(whole.lstrip("-") + decimals) > 15:  # au-delà, Excel arrondirait
+        return text, None
+    number_format = ("#,##0" if grouped else "0") + (f".{'0' * len(decimals)}" if decimals else "")
+    return (float(number) if decimals else int(number)), number_format
 
 
 @tool("pdf_to_excel", "PDF en Excel", CONVERT,
@@ -212,7 +242,7 @@ def pdf_to_excel(ctx, inputs, pages):
 
 
 @tool("pdf_to_powerpoint", "PDF en PowerPoint", CONVERT,
-      "Crée une présentation .pptx avec une diapositive par page (rendu fidèle). "
+      "Crée une présentation .pptx avec une diapositive par page (rendu fidèle, sous forme d'image). "
       "Le texte de la page est ajouté dans les notes de la diapositive.",
       params=[
           Param("dpi", "Résolution des diapositives", "int", 150, minimum=72, maximum=300),
@@ -228,14 +258,21 @@ def pdf_to_powerpoint(ctx, inputs, dpi, pages):
         targets = parse_pages(pages, doc.page_count)
         first = doc[targets[0]].rect
         emu_per_pt = 12700
-        prs.slide_width, prs.slide_height = Emu(int(first.width * emu_per_pt)), Emu(int(first.height * emu_per_pt))
+        # PowerPoint n'accepte que des diapositives de 1 à 56 pouces.
+        scale = min(56 * 72 / max(first.width, first.height), max(1.0, 72 / min(first.width, first.height)))
+        prs.slide_width = Emu(int(first.width * scale * emu_per_pt))
+        prs.slide_height = Emu(int(first.height * scale * emu_per_pt))
         blank = prs.slide_layouts[6]
         for i, p in enumerate(targets):
             ctx.step(i, len(targets), f"Diapositive {i + 1}")
             img = Path(tmp) / f"p{p}.png"
             render_page(doc[p], dpi, alpha=False).save(str(img))
             slide = prs.slides.add_slide(blank)
-            slide.shapes.add_picture(str(img), 0, 0, prs.slide_width, prs.slide_height)
+            # Une page d'un autre format que la première est centrée, pas étirée.
+            rect = doc[p].rect
+            fit = min(prs.slide_width / rect.width, prs.slide_height / rect.height)
+            w, h = int(rect.width * fit), int(rect.height * fit)
+            slide.shapes.add_picture(str(img), (prs.slide_width - w) // 2, (prs.slide_height - h) // 2, w, h)
             text = doc[p].get_text().strip()
             if text:
                 slide.notes_slide.notes_text_frame.text = text
@@ -264,7 +301,7 @@ def pdf_to_txt(ctx, inputs, pages, layout):
     return [target]
 
 
-# --- Office → PDF (via LibreOffice, installé localement : aucun envoi en ligne) -------------
+# --- Office → PDF (LibreOffice ou Microsoft Office installé localement : aucun envoi en ligne) ---
 
 def find_soffice() -> str | None:
     found = shutil.which("soffice") or shutil.which("libreoffice")
@@ -281,10 +318,22 @@ def find_soffice() -> str | None:
 def office_to_pdf_file(src: Path, output_dir: Path, timeout: int = 180) -> Path:
     soffice = find_soffice()
     if not soffice:
-        raise ToolError(
-            "LibreOffice est nécessaire pour convertir les fichiers Office en PDF hors ligne. "
-            "Installez-le gratuitement depuis libreoffice.org puis relancez l'opération."
-        )
+        app = windows.office_app_for(src.suffix)
+        if not app:
+            raise ToolError(
+                "LibreOffice ou Microsoft Office est nécessaire pour convertir les fichiers Office en PDF hors ligne. "
+                "Installez LibreOffice gratuitement depuis libreoffice.org puis relancez l'opération."
+            )
+        with tempfile.TemporaryDirectory() as tmp:
+            produced = Path(tmp) / "sortie.pdf"
+            source = src
+            if src.suffix.lower() == ".csv":  # Excel devinerait mal l'encodage, le séparateur et les zéros de tête
+                source = Path(tmp) / "source.xlsx"
+                write_xlsx(source, [(src.stem, _read_csv(src))])
+            windows.office_to_pdf(source, produced, app, timeout)
+            target = unique_path(output_dir / f"{src.stem}.pdf")
+            shutil.move(str(produced), target)
+            return target
     with tempfile.TemporaryDirectory() as tmp:
         profile = Path(tmp) / "profile"
         # Profil LibreOffice neuf et jetable : sécurité des macros au niveau par défaut « élevé »
@@ -308,9 +357,31 @@ def office_to_pdf_file(src: Path, output_dir: Path, timeout: int = 180) -> Path:
         return target
 
 
+def read_text(path: Path, declared: str | None = None) -> str:
+    """Texte d'un fichier : encodage annoncé, sinon UTF-8, sinon celui de Windows en français."""
+    data = path.read_bytes()
+    boms = {b"\xef\xbb\xbf": "utf-8-sig", b"\xff\xfe": "utf-16", b"\xfe\xff": "utf-16"}
+    marked = next((enc for bom, enc in boms.items() if data.startswith(bom)), None)
+    for encoding in filter(None, (marked, declared, "utf-8", "cp1252")):
+        try:
+            return data.decode(encoding)
+        except (UnicodeDecodeError, LookupError):
+            continue
+    return data.decode("cp1252", errors="replace")
+
+
+def _read_csv(path: Path) -> list[list[str]]:
+    import csv
+
+    text = read_text(path)
+    first = text.split("\n", 1)[0]
+    return list(csv.reader(io.StringIO(text), delimiter=max(";,\t|", key=first.count)))
+
+
 def _office_tool(tool_id, name, exts, label):
-    @tool(tool_id, name, CONVERT, f"Convertit des fichiers {label} en PDF (nécessite LibreOffice installé).",
-          accepts=exts)
+    @tool(tool_id, name, CONVERT, f"Convertit des fichiers {label} en PDF avec LibreOffice ou Microsoft Office, installé sur ce poste.",
+          accepts=exts,
+          missing=lambda: None if find_soffice() or windows.office_app_for(exts[0]) else "LibreOffice ou Microsoft Office")
     def convert(ctx, inputs):
         ctx.progress(0.1, f"Conversion de {inputs[0].name}…")
         return [office_to_pdf_file(inputs[0], ctx.output_dir)]
@@ -332,7 +403,8 @@ _office_tool("powerpoint_to_pdf", "PowerPoint en PDF", (".ppt", ".pptx", ".odp")
       ])
 def html_to_pdf(ctx, inputs, paper, landscape, margin):
     src = inputs[0]
-    html = src.read_text(encoding="utf-8", errors="replace")
+    charset = re.search(rb"<meta[^>]+charset\s*=\s*[\"']?\s*([\w-]+)", src.read_bytes()[:4096], re.IGNORECASE)
+    html = read_text(src, charset.group(1).decode("ascii", "replace") if charset else None)
     w, h = PAPER[paper]
     if landscape:
         w, h = h, w
@@ -343,12 +415,22 @@ def html_to_pdf(ctx, inputs, paper, landscape, margin):
     story = pymupdf.Story(html=html, archive=pymupdf.Archive(str(src.parent)))
     writer = pymupdf.DocumentWriter(str(target))
     more, n = True, 0
-    while more:
-        n += 1
-        ctx.progress(min(0.9, n / 50), f"Mise en page {n}")
-        device = writer.begin_page(mediabox)
-        more, _ = story.place(where)
-        story.draw(device)
-        writer.end_page()
+    blank = 0
+    try:
+        while more:
+            n += 1
+            ctx.step(n, n + 10, f"Mise en page {n}")
+            device = writer.begin_page(mediabox)
+            more, filled = story.place(where)
+            story.draw(device)
+            writer.end_page()
+            blank = blank + 1 if pymupdf.Rect(filled).is_empty else 0
+            if blank > 5:  # un élément plus grand que la page ne sera jamais placé
+                raise ToolError("Un élément de cette page HTML est trop grand pour le format choisi : "
+                                "réduisez les marges ou prenez un format plus grand.")
+    except ToolError:
+        writer.close()
+        target.unlink(missing_ok=True)
+        raise
     writer.close()
     return [target]

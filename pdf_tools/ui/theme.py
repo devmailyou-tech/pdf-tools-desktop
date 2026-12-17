@@ -109,6 +109,30 @@ QListWidget#Thumbs {{ background: {BG}; border: none; }}
 QListWidget#Thumbs::item {{ border-radius: 8px; padding: 4px; color: {MUTED}; }}
 QListWidget#Thumbs::item:selected {{ background: {ACCENT_SOFT}; color: {ACCENT}; border: 2px solid {ACCENT}; }}
 
+/* --- Fenêtre d'un outil --- */
+#DialogFooter {{ background: white; border-top: 1px solid {LINE}; }}
+#CardTitle {{ font-size: 10.5pt; font-weight: 700; }}
+#FieldLabel {{ color: #4B5263; font-size: 9pt; font-weight: 600; }}
+#FieldHint {{ color: {MUTED}; font-size: 8.5pt; }}
+QListWidget#FileList {{ background: #FAFBFD; border: 1px solid {LINE}; border-radius: 10px; padding: 4px; outline: 0; }}
+QListWidget#FileList::item {{ padding: 6px 8px; border-radius: 7px; }}
+QListWidget#FileList::item:selected {{ background: {ACCENT_SOFT}; color: {INK}; }}
+QListWidget#FileList[empty="true"] {{ background: #FAFBFD; border: 2px dashed #C9CED8; }}
+QListWidget#FileList[empty="true"]:hover {{ border-color: {ACCENT}; background: #FFF8F8; }}
+#Status {{ border-radius: 10px; padding: 10px 12px; }}
+#Status[kind="info"] {{ color: {MUTED}; padding: 0; }}
+#Status[kind="ok"] {{ background: #ECF8F1; border: 1px solid #BFE6CE; color: #14532D; }}
+#Status[kind="warning"], #Banner {{ background: #FFF7E6; border: 1px solid #F5DCA6; color: #7A4B00; }}
+#Status[kind="error"] {{ background: {ACCENT_SOFT}; border: 1px solid #F6C3C1; color: #8F1D19; }}
+#Banner {{ border-radius: 10px; padding: 10px 12px; }}
+QProgressBar#Thin {{ border: none; border-radius: 3px; background: {LINE}; max-height: 6px; min-height: 6px; }}
+QProgressBar#Thin::chunk {{ border-radius: 3px; }}
+
+/* --- Catalogue d'outils --- */
+QPushButton#Chip {{ border-radius: 15px; padding: 5px 13px; min-height: 18px; }}
+QPushButton#Chip:checked {{ background: {INK}; border-color: {INK}; color: white; }}
+#EmptyState {{ color: {MUTED}; font-size: 10.5pt; }}
+
 /* --- Conteneurs --- */
 #Panel {{ background: white; border: 1px solid {LINE}; border-radius: 12px; }}
 #Toolbar {{ background: white; border: 1px solid {LINE}; border-radius: 10px; }}

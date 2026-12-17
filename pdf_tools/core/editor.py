@@ -17,7 +17,8 @@ from pathlib import Path
 import pymupdf
 
 from .fonts import FONT_FAMILIES, can_write, font_file, match_font, subset_font
-from .pdfio import check_image_size, hex_to_rgb, open_pdf, save_pdf
+from .images import load_image
+from .pdfio import hex_to_rgb, open_pdf, save_pdf
 from .tool import ToolError
 from .tools.edit import visual_rect_to_page
 
@@ -249,11 +250,10 @@ def _apply_image(page: pymupdf.Page, e: ImageEdit) -> None:
     path = Path(e.path)
     if not path.exists():
         raise ToolError(f"Image introuvable : {path.name}")
-    check_image_size(path)
     rect = visual_rect_to_page(page, pymupdf.Rect(e.rect))
     if rect.is_empty:
         return
-    page.insert_image(rect, filename=str(path), keep_proportion=False, overlay=True,
+    page.insert_image(rect, stream=load_image(path).data, keep_proportion=False, overlay=True,
                       rotate=-page.rotation % 360 if page.rotation else 0)
 
 

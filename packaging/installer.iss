@@ -22,6 +22,8 @@ Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
+; Minimum exigé par Qt 6 : Windows 10 version 1809
+MinVersion=10.0.17763
 ArchitecturesInstallIn64BitMode=x64compatible
 ; Installation possible sans droits administrateur (pour l'utilisateur courant)
 PrivilegesRequired=lowest

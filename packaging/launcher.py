@@ -1,4 +1,5 @@
 """Point d'entrée de l'exécutable : interface graphique, ou ligne de commande avec --cli."""
+import os
 import sys
 
 
@@ -9,6 +10,14 @@ def _attach_windows_console() -> None:
         return
     import ctypes
 
+    try:  # sortie redirigée (vers un fichier ou un autre programme) : on la respecte
+        os.fstat(1)
+        os.fstat(2)
+        sys.stdout = open(1, "w", encoding="utf-8", buffering=1, closefd=False)
+        sys.stderr = open(2, "w", encoding="utf-8", buffering=1, closefd=False)
+        return
+    except OSError:
+        pass
     if ctypes.windll.kernel32.AttachConsole(-1):  # -1 = console du processus parent
         sys.stdout = open("CONOUT$", "w", encoding="utf-8", buffering=1)
         sys.stderr = open("CONOUT$", "w", encoding="utf-8", buffering=1)

@@ -9,6 +9,7 @@ from pdf_tools.core import ToolError, registry
 from pdf_tools.core.tool import CATEGORIES, ToolContext
 from pdf_tools.core.tools.convert import find_soffice
 from pdf_tools.core.tools.extract import tessdata_dir
+from pdf_tools.core.windows import office_app_for
 
 from .conftest import page_texts
 
@@ -201,7 +202,7 @@ def test_html_to_pdf(tmp_path, out):
     assert len(texts) > 1 and "Titre HTML" in texts[0]
 
 
-@pytest.mark.skipif(not find_soffice(), reason="LibreOffice absent")
+@pytest.mark.skipif(not find_soffice() and not office_app_for(".docx"), reason="ni LibreOffice ni Microsoft Office")
 def test_word_to_pdf(tmp_path, out):
     from docx import Document
 
@@ -384,6 +385,7 @@ def test_ocr_makes_scan_searchable(sample_pdf, out):
 def test_ocr_without_tesseract_gives_clear_message(sample_pdf, out, monkeypatch):
     import pdf_tools.core.tools.extract as ex
     monkeypatch.setattr(ex, "tessdata_dir", lambda: None)
+    monkeypatch.setattr(ex.windows, "ocr_languages", lambda: ())
     with pytest.raises(ToolError, match="Tesseract"):
         run("ocr", [sample_pdf], out)
 

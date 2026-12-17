@@ -11,6 +11,8 @@ from ..tool import ORGANIZE, Param, ToolError, tool
 
 PAGES_HELP = "Ex. : 1-3, 5, 8-  (vide = toutes ; « pair », « impair », « fin » acceptés)"
 
+REQUIRED_PAGES_HELP = "Ex. : 1-3, 5, 8-  (« pair », « impair », « fin » acceptés)"
+
 
 @tool("merge", "Fusionner des PDF", ORGANIZE,
       "Combine plusieurs PDF en un seul document, dans l'ordre de la liste.",
@@ -18,11 +20,16 @@ PAGES_HELP = "Ex. : 1-3, 5, 8-  (vide = toutes ; « pair », « impair », « fi
       params=[Param("output_name", "Nom du fichier fusionné", default="fusion")])
 def merge(ctx, inputs, output_name):
     out = pymupdf.open()
+    toc: list[list] = []
     for i, path in enumerate(inputs):
         ctx.step(i, len(inputs), f"Ajout de {path.name}")
         with open_pdf(path) as src:
+            offset = out.page_count
+            toc += [[level, title, page + offset if page > 0 else -1] for level, title, page in src.get_toc()]
             out.insert_pdf(src)
-    target = ctx.output_path(output_name or "fusion", "")
+    if toc:
+        out.set_toc(toc)  # insert_pdf ne reprend pas les signets
+    target = ctx.named_output(output_name, "fusion")
     save_pdf(out, target)
     out.close()
     return [target]
@@ -33,9 +40,9 @@ def merge(ctx, inputs, output_name):
       params=[
           Param("mode", "Mode", "choice", "Toutes les N pages",
                 choices=("Toutes les N pages", "Par plages", "Chaque page")),
-          Param("every", "N pages par fichier", "int", 1, minimum=1),
+          Param("every", "N pages par fichier", "int", 1, minimum=1, visible_when=("mode", ("Toutes les N pages",))),
           Param("ranges", "Plages (un fichier par groupe, séparés par « | »)", default="1-2 | 3-",
-                help="Ex. : 1-3 | 4-6 | 7-  produit 3 fichiers"),
+                help="Ex. : 1-3 | 4-6 | 7-  produit 3 fichiers", visible_when=("mode", ("Par plages",))),
       ])
 def split(ctx, inputs, mode, every, ranges):
     src_path = inputs[0]
@@ -79,7 +86,7 @@ def _select(ctx, path, pages_spec, *, keep: bool, suffix: str, allow_duplicates=
 
 
 @tool("remove_pages", "Supprimer des pages", ORGANIZE, "Retire les pages indiquées.",
-      params=[Param("pages", "Pages à supprimer", "pages", "", required=True, help=PAGES_HELP)])
+      params=[Param("pages", "Pages à supprimer", "pages", "", required=True, help=REQUIRED_PAGES_HELP)])
 def remove_pages(ctx, inputs, pages):
     return _select(ctx, inputs[0], pages, keep=False, suffix="pages_supprimees")
 
@@ -87,7 +94,7 @@ def remove_pages(ctx, inputs, pages):
 @tool("extract_pages", "Extraire des pages", ORGANIZE,
       "Crée un nouveau PDF contenant uniquement les pages choisies (un seul fichier ou un fichier par page).",
       params=[
-          Param("pages", "Pages à extraire", "pages", "", required=True, help=PAGES_HELP),
+          Param("pages", "Pages à extraire", "pages", "", required=True, help=REQUIRED_PAGES_HELP),
           Param("separate", "Un fichier par page", "bool", False),
       ])
 def extract_pages(ctx, inputs, pages, separate):
@@ -135,7 +142,7 @@ def rotate(ctx, inputs, angle, pages):
 @tool("duplicate_pages", "Dupliquer des pages", ORGANIZE,
       "Insère des copies des pages choisies juste après l'original.",
       params=[
-          Param("pages", "Pages à dupliquer", "pages", "", required=True, help=PAGES_HELP),
+          Param("pages", "Pages à dupliquer", "pages", "", required=True, help=REQUIRED_PAGES_HELP),
           Param("copies", "Nombre de copies", "int", 1, minimum=1, maximum=100),
       ])
 def duplicate_pages(ctx, inputs, pages, copies):

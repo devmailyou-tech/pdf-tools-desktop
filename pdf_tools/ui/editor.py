@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pymupdf
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QKeySequence, QPainter, QPen, QPixmap, QShortcut
+from PySide6.QtGui import QColor, QKeySequence, QImageReader, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QColorDialog, QComboBox, QDoubleSpinBox, QFileDialog, QFrame,
     QGraphicsDropShadowEffect, QGraphicsItem, QGraphicsPixmapItem, QGraphicsRectItem, QGraphicsScene,
@@ -47,13 +47,20 @@ COMPACT_WIDTH, NARROW_WIDTH = 1060, 700   # en dessous : boutons réduits aux ic
 # --------------------------------------------------------------------------------------------------
 # Éléments posés sur la page
 # --------------------------------------------------------------------------------------------------
+def _upright_pixmap(path: Path) -> QPixmap:
+    """Image dans le sens de la prise de vue (photos de téléphone), comme elle sera écrite dans le PDF."""
+    reader = QImageReader(str(path))
+    reader.setAutoTransform(True)
+    return QPixmap.fromImage(reader.read())
+
+
 class BoxItem(QGraphicsRectItem):
     """Image, cadre ou cache : déplaçable, redimensionnable par la poignée en bas à droite."""
 
     def __init__(self, kind: str, rect: QRectF, *, color: str = "#000000", image: Path | None = None) -> None:
         super().__init__(QRectF(0, 0, rect.width(), rect.height()))
         self.kind, self.color, self.image = kind, color, image
-        self.pixmap = QPixmap(str(image)) if image else None
+        self.pixmap = _upright_pixmap(image) if image else None
         self.ratio = self.pixmap.height() / self.pixmap.width() if self.pixmap and self.pixmap.width() else None
         self._resizing = False
         self.setZValue(next(z_order))

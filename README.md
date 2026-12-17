@@ -6,9 +6,12 @@ ainsi qu'une bibliothèque documentaire (catalogue SQLite).
 
 - **Interface** : Qt (PySide6), compatible Windows, macOS et Linux.
 - **Moteurs PDF** : PyMuPDF, pikepdf, pyHanko (signatures), pdf2docx.
-- **Optionnels** : LibreOffice (Office → PDF) et Tesseract (OCR), installés localement.
+- **Optionnels** : LibreOffice ou Microsoft Office (Office → PDF) et Tesseract (OCR), installés localement.
+  Sous Windows, l'OCR intégré au système prend le relais si Tesseract est absent.
 
 ![Bibliothèque](docs/captures/1_bibliotheque.png)
+
+![Fenêtre d'un outil](docs/captures/4_dialogue.png)
 
 ![Éditeur : modification d'un texte existant](docs/captures/5_editeur.png)
 
@@ -25,8 +28,15 @@ python -m pdf_tools
 
 **Option 1 : sur votre PC Windows.** Installez Python 3.12 (64 bits) depuis python.org en cochant
 « Add python.exe to PATH », puis double-cliquez sur **`build_windows.bat`**. Le script produit :
-- `dist\PDF Tools Desktop\PDF Tools Desktop.exe` : l'application, prête à l'emploi ;
-- `dist\PDF-Tools-Desktop-Setup-0.1.0.exe` : l'installateur (si Inno Setup 6 est installé).
+- `dist\PDF-Tools-Desktop-Setup-0.1.0.exe` : l'installateur (si Inno Setup 6 est installé :
+  `winget install JRSoftware.InnoSetup`) ;
+- `dist\PDF-Tools-Desktop-Portable-0.1.0.zip` : la version sans installation, à décompresser entièrement ;
+- `dist\PDF Tools Desktop\` : l'application, pour l'essayer sur place.
+
+**Pour un autre PC**, copiez l'installateur ou le `.zip`. Ne copiez pas `PDF Tools Desktop.exe` seul : il a besoin du
+dossier `_internal` placé à côté de lui et ne démarre pas sans. Python n'est pas nécessaire sur l'autre PC, qui doit
+être sous Windows 10 (1809) ou 11, en 64 bits. L'application n'étant pas signée, Windows peut afficher « Windows a
+protégé votre ordinateur » : cliquez sur « Informations complémentaires », puis « Exécuter quand même ».
 
 **Option 2 : automatiquement, avec GitHub Actions.** Poussez le projet sur GitHub : le workflow
 `.github/workflows/build-windows.yml` compile sur une vraie machine Windows, lance les tests, vérifie
@@ -36,7 +46,7 @@ l'exécutable, puis publie l'installateur et une version portable `.zip`
 L'installateur propose un raccourci sur le Bureau et l'entrée « Ouvrir avec PDF Tools Desktop » pour les PDF. Il ne
 demande pas de droits administrateur et ne remplace pas le lecteur PDF par défaut.
 
-Pour les conversions Office → PDF et l'OCR, installez aussi LibreOffice et Tesseract sur le PC
+Les conversions Office → PDF utilisent LibreOffice ou Microsoft Office ; l'OCR, Tesseract ou Windows
 (voir « Dépendances externes optionnelles »).
 
 ### Autres systèmes
@@ -152,18 +162,20 @@ def mon_outil(ctx, inputs, pages, opacity):
 
 ## Dépendances externes optionnelles
 - **LibreOffice** (Word, Excel, PowerPoint → PDF) : https://www.libreoffice.org, détecté automatiquement.
+  Sans LibreOffice, Word, Excel et PowerPoint sont utilisés sous Windows s'ils sont installés.
 - **Tesseract** (OCR) :
   - Windows : installeur UB-Mannheim
   - macOS : `brew install tesseract tesseract-lang`
   - Linux : `apt install tesseract-ocr tesseract-ocr-fra`
+  - Sans Tesseract, Windows 10/11 reconnaît le texte dans les langues installées sur le PC (une langue à la fois).
 
-Sans ces logiciels, les outils concernés affichent un message expliquant comment les installer.
+Sans aucun de ces logiciels, les outils concernés affichent un message expliquant comment les installer.
 
 ## Tests
 
 ```bash
 pip install -r requirements-dev.txt
-pytest          # 227 tests : outils, sécurité, robustesse, base de données, CLI, interface
+pytest          # 276 tests : outils, sécurité, robustesse, base de données, CLI, interface
 ```
 
 ## Sécurité

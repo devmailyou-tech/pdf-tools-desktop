@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt, QUrl
-from PySide6.QtGui import QAction, QDesktopServices, QKeySequence
+from PySide6.QtGui import QAction, QColor, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (
     QFileDialog, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QListWidget, QListWidgetItem, QMainWindow,
     QMessageBox,
@@ -44,8 +44,13 @@ class HistoryPage(QWidget):
         head = QHBoxLayout()
         title = ElidedLabel("Historique des opérations")
         title.setObjectName("PageTitle")
-        clear = QPushButton("Effacer l'historique")
+        self.clear_btn = clear = QPushButton("Effacer l'historique")
         clear.clicked.connect(self._clear)
+        self.empty = QLabel("<b>Aucune opération pour l'instant</b><br>Chaque outil lancé apparaîtra ici, avec ses "
+                            "fichiers et sa durée. Un double-clic ouvrira le dossier du résultat.")
+        self.empty.setObjectName("EmptyState")
+        self.empty.setAlignment(Qt.AlignCenter)
+        self.empty.setWordWrap(True)
         head.addWidget(title, 1)
         head.addWidget(clear)
         self.table = QTableWidget(0, 6)
@@ -60,7 +65,9 @@ class HistoryPage(QWidget):
         self.table.setAlternatingRowColors(True)
         self.table.cellDoubleClicked.connect(self._open_output)
         layout.addLayout(head)
-        layout.addWidget(self.table)
+        layout.addWidget(self.table, 1)
+        layout.addWidget(self.empty, 1)
+        self.refresh()
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -70,6 +77,9 @@ class HistoryPage(QWidget):
     def refresh(self) -> None:
         ops = self.library.repo.operations()
         self.table.setRowCount(len(ops))
+        self.table.setVisible(bool(ops))
+        self.empty.setVisible(not ops)
+        self.clear_btn.setEnabled(bool(ops))
         for r, op in enumerate(ops):
             status = {"ok": "✓ Réussi", "erreur": "✗ Erreur", "annulé": "⚠ Annulé",
                       "avertissement": "✓ Réussi (avertissements)"}.get(op["status"], op["status"])
@@ -79,6 +89,8 @@ class HistoryPage(QWidget):
                       f"{op['duration_ms'] / 1000:.1f} s"]
             for c, v in enumerate(values):
                 item = QTableWidgetItem(v)
+                if c == 2:
+                    item.setForeground(QColor({"ok": "#15803D", "erreur": "#C72823"}.get(op["status"], "#B45309")))
                 if c == 4:
                     item.setToolTip("\n".join(op["outputs"]) or op["message"])
                     item.setData(Qt.UserRole, op["outputs"][0] if op["outputs"] else None)
@@ -335,6 +347,7 @@ class MainWindow(QMainWindow):
         files = [Path(f) for f in files or [] if Path(f).suffix.lower() in tool.accepts]
         dialog = ToolDialog(tool, files, repo=self.library.repo, parent=self)
         dialog.outputs_ready.connect(self._import_outputs)
+        dialog.open_requested.connect(self.open_in_viewer)
         dialog.exec()
         dialog.deleteLater()
         self.history_page.refresh()

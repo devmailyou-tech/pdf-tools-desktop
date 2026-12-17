@@ -1,6 +1,7 @@
 """E. Sécuriser : mot de passe, déverrouillage, caviardage, signatures, métadonnées."""
 from __future__ import annotations
 
+import itertools
 import json
 import re
 from datetime import datetime
@@ -9,10 +10,12 @@ from pathlib import Path
 import pikepdf
 import pymupdf
 
+from ..images import load_image
 from ..pages import parse_pages
 from ..pdfio import open_pdf, open_pike, save_pdf
+from ..textdraw import TextPen
 from ..tool import SECURITY, Param, ToolError, tool
-from .edit import POSITIONS, anchor_point, insert_visual_text, place_image
+from .edit import CUSTOM_POSITION, POSITIONS, anchor_point, place_image
 from .organize import PAGES_HELP
 
 
@@ -207,6 +210,7 @@ def redact(ctx, inputs, terms, patterns, regex, case_sensitive, replacement, fil
         raise ToolError("Indiquez au moins un terme, un motif ou une expression régulière.")
 
     color = (0, 0, 0) if fill == "Noir" else (1, 1, 1)
+    pen = TextPen(replacement, 10, color=tuple(1 - c for c in color)) if replacement else None
     count = 0
     with open_pdf(src) as doc:
         targets = parse_pages(pages, doc.page_count)
@@ -222,10 +226,11 @@ def redact(ctx, inputs, terms, patterns, regex, case_sensitive, replacement, fil
             for rx in regexes:
                 rects += _regex_rects(page, rx)
             for r in rects:
-                page.add_redact_annot(r, text=replacement or None, fill=color,
-                                      text_color=(1, 1, 1) if fill == "Noir" else (0, 0, 0))
+                page.add_redact_annot(r, fill=color)
             if rects:
                 page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_PIXELS)
+                for r in rects if pen else ():
+                    _write_centered(page, r, replacement, pen)
                 count += len(rects)
         count += _scrub_hidden_places(doc, term_list, regexes, case_sensitive, ctx)
         if not count:
@@ -238,6 +243,17 @@ def redact(ctx, inputs, terms, patterns, regex, case_sensitive, replacement, fil
     strip_document_info(target)
     ctx.progress(1.0, f"{count} zone(s) caviardée(s)")
     return [target]
+
+
+def _write_centered(page: pymupdf.Page, rect: pymupdf.Rect, text: str, pen: TextPen) -> None:
+    """Texte de remplacement, centré dans le bloc et réduit pour ne pas en déborder."""
+    box = pymupdf.Rect(rect) * page.rotation_matrix  # la recherche travaille dans le repère non pivoté
+    box.normalize()
+    pen.fontsize = 10
+    w, h = pen.size(text)
+    pen.fontsize = 10 * min(0.95 * box.width / max(w, 1), 0.95 * box.height / h, 1.4)
+    w, h = pen.size(text)
+    pen.write(page, pymupdf.Point(box.x0 + (box.width - w) / 2, box.y0 + (box.height - h) / 2), text)
 
 
 def _matcher(terms: list[str], regexes: list[re.Pattern], case_sensitive: bool):
@@ -302,8 +318,8 @@ def _scrub_hidden_places(doc, terms, regexes, case_sensitive, ctx) -> int:
           Param("page", "Page (0 = dernière)", "int", 0, minimum=0),
           Param("position", "Position", "choice", "Bas droite", choices=POSITIONS),
           Param("width", "Largeur (pt)", "float", 150, minimum=20),
-          Param("x", "X personnalisé (pt)", "float", 50, minimum=0),
-          Param("y", "Y personnalisé (pt)", "float", 50, minimum=0),
+          Param("x", "X personnalisé (pt)", "float", 50, minimum=0, visible_when=CUSTOM_POSITION),
+          Param("y", "Y personnalisé (pt)", "float", 50, minimum=0, visible_when=CUSTOM_POSITION),
       ])
 def sign_visual(ctx, inputs, image, signer, add_date, page, position, width, x, y):
     if not image and not signer:
@@ -322,14 +338,14 @@ def sign_visual(ctx, inputs, image, signer, add_date, page, position, width, x, 
         label_h = 11 * 1.2 * len(label_lines)
         img_h = 0.0
         if image:
-            pix = pymupdf.Pixmap(str(image))
-            img_h = width * pix.height / pix.width
+            picture = load_image(image)
+            img_h = width * picture.ratio
         top_left = anchor_point(p.rect, position, width, img_h + label_h, 36, x, y)
         if image:
-            place_image(p, Path(image), "Personnalisée", width, top_left.x, top_left.y)
+            place_image(p, picture, "Personnalisée", width, top_left.x, top_left.y)
         if label:
-            insert_visual_text(p, pymupdf.Point(top_left.x, top_left.y + img_h), label, fontsize=9,
-                               color=(0.15, 0.15, 0.4))
+            TextPen(label, 9, color=(0.15, 0.15, 0.4)).write(
+                p, pymupdf.Point(top_left.x, top_left.y + img_h), label)
         return [save_pdf(doc, ctx.output_path(src, "signe"))]
 
 
@@ -355,6 +371,12 @@ def sign_digital(ctx, inputs, certificate, passphrase, reason, location, field_n
         if doc.is_repaired:
             raise ToolError("Ce document est endommagé : réparez-le (par ex. avec « Supprimer les objets "
                             "inutilisés ») avant de le signer.")
+        # Un champ déjà signé ne peut pas resservir : « Signature1 » devient « Signature2 », etc.
+        signed = {w.field_name for p in doc for w in p.widgets(types=[pymupdf.PDF_WIDGET_TYPE_SIGNATURE]) if w.is_signed}
+    field_name = field_name.strip() or "Signature1"
+    if field_name in signed:
+        base = field_name.rstrip("0123456789")
+        field_name = next(n for k in itertools.count(2) if (n := f"{base}{k}") not in signed)
     try:
         signer = signers.SimpleSigner.load_pkcs12(pfx_file=certificate,
                                                   passphrase=passphrase.encode() if passphrase else None)
@@ -367,7 +389,7 @@ def sign_digital(ctx, inputs, certificate, passphrase, reason, location, field_n
     try:
         with open(src, "rb") as inf:
             writer = IncrementalPdfFileWriter(inf, strict=False)
-            meta = signers.PdfSignatureMetadata(field_name=field_name or "Signature1",
+            meta = signers.PdfSignatureMetadata(field_name=field_name,
                                                 reason=reason or None, location=location or None)
             with open(target, "wb") as outf:
                 signers.sign_pdf(writer, meta, signer=signer, output=outf)
