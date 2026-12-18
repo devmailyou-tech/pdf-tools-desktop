@@ -21,6 +21,7 @@ from .images import load_image
 from .pdfio import hex_to_rgb, open_pdf, save_pdf
 from .tool import ToolError
 from .tools.edit import visual_rect_to_page
+from ..i18n import tr
 
 LINE_HEIGHT = 1.2  # interligne, en multiple de la taille de police (identique à l'aperçu de l'éditeur)
 ASCENT = 0.9       # position de la ligne de base sous le haut du texte, quand elle n'est pas imposée
@@ -153,8 +154,8 @@ def _apply_remove(page: pymupdf.Page, e: RemoveText) -> None:
     if not e.lines:
         return
     if _has_redactions(page):
-        raise ToolError(f"La page {page.number + 1} contient des caviardages non appliqués : "
-                        "son texte ne peut pas être modifié.")
+        raise ToolError(tr("La page {v} contient des caviardages non appliqués : son texte ne peut pas être modifié.",
+                           v=page.number + 1))
     links = page.get_links()
     for line in e.lines:
         for strip in line.strips:
@@ -249,7 +250,7 @@ def _apply_html_text(page: pymupdf.Page, x: float, baseline: float, lines: list[
 def _apply_image(page: pymupdf.Page, e: ImageEdit) -> None:
     path = Path(e.path)
     if not path.exists():
-        raise ToolError(f"Image introuvable : {path.name}")
+        raise ToolError(tr("Image introuvable : {name}", name=path.name))
     rect = visual_rect_to_page(page, pymupdf.Rect(e.rect))
     if rect.is_empty:
         return
@@ -279,7 +280,7 @@ def apply_edits(src: Path | str, dst: Path | str, edits: list[Edit], password: s
         pool = _FontPool(edits)
         for e in sorted(edits, key=lambda e: not isinstance(e, RemoveText)):
             if not 0 <= e.page < doc.page_count:
-                raise ToolError(f"Page {e.page + 1} inexistante dans {src.name}.")
+                raise ToolError(tr("Page {v} inexistante dans {name}.", v=e.page + 1, name=src.name))
             page = doc[e.page]
             if not page.is_wrapped:
                 page.wrap_contents()  # un contenu mal refermé décalerait les éléments ajoutés
@@ -298,6 +299,6 @@ def apply_edits(src: Path | str, dst: Path | str, edits: list[Edit], password: s
         os.replace(tmp, dst)
     except OSError as exc:
         Path(tmp).unlink(missing_ok=True)
-        raise ToolError(f"Impossible d'écrire {dst.name} : le fichier est peut-être ouvert dans un autre "
-                        f"programme ({exc.strerror or exc}).") from None
+        raise ToolError(tr("Impossible d'écrire {name} : le fichier est peut-être ouvert dans un autre programme "
+                           "({v}).", name=dst.name, v=exc.strerror or exc)) from None
     return dst

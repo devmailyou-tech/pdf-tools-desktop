@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .pdfio import check_image_size
 from .tool import ToolError
+from ..i18n import tr
 
 _ORIENTATION = 0x0112  # balise EXIF : sens dans lequel l'appareil photo était tenu
 
@@ -43,7 +44,7 @@ def load_images(path: Path | str, *, opacity: float = 1.0, all_frames: bool = Fa
     except ToolError:
         raise
     except Exception as exc:
-        raise ToolError(f"Image illisible : {path.name} ({exc})") from exc
+        raise ToolError(tr("Image illisible : {name} ({exc})", name=path.name, exc=exc)) from exc
 
 
 def load_image(path: Path | str, *, opacity: float = 1.0) -> PreparedImage:

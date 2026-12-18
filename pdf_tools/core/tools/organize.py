@@ -8,6 +8,7 @@ import pymupdf
 from ..pages import parse_pages
 from ..pdfio import open_pdf, save_pdf
 from ..tool import ORGANIZE, Param, ToolError, tool
+from ...i18n import tr
 
 PAGES_HELP = "Ex. : 1-3, 5, 8-  (vide = toutes ; « pair », « impair », « fin » acceptés)"
 
@@ -22,7 +23,7 @@ def merge(ctx, inputs, output_name):
     out = pymupdf.open()
     toc: list[list] = []
     for i, path in enumerate(inputs):
-        ctx.step(i, len(inputs), f"Ajout de {path.name}")
+        ctx.step(i, len(inputs), tr("Ajout de {name}", name=path.name))
         with open_pdf(path) as src:
             offset = out.page_count
             toc += [[level, title, page + offset if page > 0 else -1] for level, title, page in src.get_toc()]
@@ -56,9 +57,9 @@ def split(ctx, inputs, mode, every, ranges):
         else:
             groups = [parse_pages(g, n) for g in ranges.split("|") if g.strip()]
             if not groups:
-                raise ToolError("Indiquez au moins une plage.")
+                raise ToolError(tr("Indiquez au moins une plage."))
         for gi, pages in enumerate(groups, 1):
-            ctx.step(gi - 1, len(groups), f"Création de la partie {gi}/{len(groups)}")
+            ctx.step(gi - 1, len(groups), tr("Création de la partie {gi}/{n}", gi=gi, n=len(groups)))
             part = pymupdf.open()
             for p in pages:
                 part.insert_pdf(src, from_page=p, to_page=p)
@@ -78,8 +79,8 @@ def _select(ctx, path, pages_spec, *, keep: bool, suffix: str, allow_duplicates=
             removed = set(chosen)
             keep_list = [i for i in range(doc.page_count) if i not in removed]
             if not keep_list:
-                raise ToolError("Impossible de supprimer toutes les pages du document.")
-        ctx.progress(0.5, "Réorganisation des pages")
+                raise ToolError(tr("Impossible de supprimer toutes les pages du document."))
+        ctx.progress(0.5, tr("Réorganisation des pages"))
         doc.select(keep_list)
         target = ctx.output_path(path, suffix)
         return [save_pdf(doc, target)]
@@ -104,7 +105,7 @@ def extract_pages(ctx, inputs, pages, separate):
     with open_pdf(inputs[0]) as src:
         chosen = parse_pages(pages, src.page_count)
         for i, p in enumerate(chosen):
-            ctx.step(i, len(chosen), f"Page {p + 1}")
+            ctx.step(i, len(chosen), tr("Page {v}", v=p + 1))
             one = pymupdf.open()
             one.insert_pdf(src, from_page=p, to_page=p)
             outputs.append(save_pdf(one, ctx.output_path(inputs[0], f"page{p + 1}")))

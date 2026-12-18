@@ -20,10 +20,12 @@ from .external_editor import (
 from .icons import icon, tool_badge
 from .theme import MUTED
 from .workers import ToolRun
+from ..i18n import tr
 
 
 def ext_filter(exts: tuple[str, ...]) -> str:
-    return f"Fichiers pris en charge ({' '.join('*' + e for e in exts)});;Tous les fichiers (*)"
+    return (tr("Fichiers pris en charge ({patterns})", patterns=" ".join("*" + e for e in exts)) + ";;"
+            + tr("Tous les fichiers (*)"))
 
 
 class ColorButton(QPushButton):
@@ -42,7 +44,7 @@ class ColorButton(QPushButton):
         return self._value
 
     def _pick(self) -> None:
-        color = QColorDialog.getColor(QColor(self._value), self, "Couleur")
+        color = QColorDialog.getColor(QColor(self._value), self, tr("Couleur"))
         if color.isValid():
             self.set_value(color.name())
 
@@ -54,13 +56,14 @@ class FileField(QWidget):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.edit = QLineEdit(param.default or "")
-        browse = QPushButton("Parcourir…")
+        browse = QPushButton(tr("Parcourir…"))
         browse.clicked.connect(self._browse)
         layout.addWidget(self.edit, 1)
         layout.addWidget(browse)
 
     def _browse(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, self.param.label, "", self.param.file_filter or "Tous (*)")
+        path, _ = QFileDialog.getOpenFileName(self, tr(self.param.label), "",
+                                              tr(self.param.file_filter or "Tous les fichiers (*)"))
         if path:
             self.edit.setText(path)
 
@@ -72,14 +75,15 @@ def make_editor(param: Param) -> tuple[QWidget, callable]:
     """Crée le widget adapté au type du paramètre et renvoie (widget, lecteur de valeur)."""
     k = param.kind
     if k == "bool":
-        w = QCheckBox(param.label)
+        w = QCheckBox(tr(param.label))
         w.setChecked(bool(param.default))
         return w, w.isChecked
     if k == "choice":
         w = QComboBox()
-        w.addItems(list(param.choices))
-        w.setCurrentText(str(param.default))
-        return w, w.currentText
+        for choice in param.choices:  # libellé traduit, valeur d'origine transmise à l'outil
+            w.addItem(tr(choice), choice)
+        w.setCurrentIndex(max(0, w.findData(param.default)))
+        return w, w.currentData
     if k == "int":
         w = QSpinBox()
         w.setRange(int(param.minimum if param.minimum is not None else -10**6),
@@ -108,7 +112,7 @@ def make_editor(param: Param) -> tuple[QWidget, callable]:
     if k == "password":
         w.setEchoMode(QLineEdit.Password)
     if k == "pages":
-        w.setPlaceholderText("ex. : 1-3, 5" if param.required else "toutes les pages")
+        w.setPlaceholderText(tr("ex. : 1-3, 5") if param.required else tr("toutes les pages"))
     return w, w.text
 
 
@@ -163,7 +167,7 @@ class FileList(QListWidget):
         font.setBold(True)
         painter.setFont(font)
         painter.drawText(area.adjusted(0, 0, 0, -half), int(Qt.AlignHCenter | Qt.AlignBottom | Qt.TextWordWrap),
-                         "Glissez vos fichiers ici, ou cliquez pour les choisir")
+                         tr("Glissez vos fichiers ici, ou cliquez pour les choisir"))
         font.setBold(False)
         painter.setFont(font)
         painter.setPen(QColor(MUTED))
@@ -188,7 +192,7 @@ class OptionsForm(QWidget):
         for param in params:
             editor, self.readers[param.name] = make_editor(param)
             self.editors[param.name] = editor
-            editor.setAccessibleName(param.label)
+            editor.setAccessibleName(tr(param.label))
             if isinstance(editor, QComboBox | QAbstractSpinBox):
                 editor.setFocusPolicy(Qt.StrongFocus)
                 editor.installEventFilter(self._guard)
@@ -197,14 +201,14 @@ class OptionsForm(QWidget):
             column.setContentsMargins(0, 0, 0, 0)
             column.setSpacing(4)
             if param.kind != "bool":  # une case à cocher porte déjà son libellé
-                label = QLabel(param.label + (" *" if param.required else ""))
+                label = QLabel(tr(param.label) + (" *" if param.required else ""))
                 label.setObjectName("FieldLabel")
                 label.setWordWrap(True)
                 label.setBuddy(editor)
                 column.addWidget(label)
             column.addWidget(editor)
             if param.help:
-                hint = QLabel(param.help)
+                hint = QLabel(tr(param.help))
                 hint.setObjectName("FieldHint")
                 hint.setWordWrap(True)
                 column.addWidget(hint)
@@ -257,7 +261,8 @@ class ToolDialog(QDialog):
         self._has_viewer = hasattr(parent, "open_in_viewer")
         self._outputs: list[Path] = []
         self._last_message = ""
-        self.setWindowTitle(tool.name)
+        self._final_message = ""
+        self.setWindowTitle(tr(tool.name))
         self.setAcceptDrops(True)
 
         root = QVBoxLayout(self)
@@ -271,8 +276,8 @@ class ToolDialog(QDialog):
         body.addLayout(self._build_header())
         missing = tool.missing()
         if missing:
-            banner = QLabel(f"<b>{escape(missing)} nécessaire.</b> Cet outil ne fonctionnera pas tant que ce logiciel "
-                            "n'est pas installé sur cet ordinateur.")
+            banner = QLabel(tr("<b>{program} nécessaire.</b> Cet outil ne fonctionnera pas tant que ce logiciel "
+                               "n'est pas installé sur cet ordinateur.", program=escape(tr(missing))))
             banner.setObjectName("Banner")
             banner.setWordWrap(True)
             body.addWidget(banner)
@@ -282,7 +287,7 @@ class ToolDialog(QDialog):
             self.file_list = None
         self.form = OptionsForm(tool.params)
         if tool.params:
-            card, inner = self._card("Options")
+            card, inner = self._card(tr("Options"))
             inner.addWidget(self.form)
             body.addWidget(card)
         body.addWidget(self._build_destination())
@@ -338,10 +343,10 @@ class ToolDialog(QDialog):
         row.setSpacing(14)
         picture = QLabel()
         picture.setPixmap(tool_badge(self.tool.id, self.tool.category, 46))
-        title = QLabel(self.tool.name)
+        title = QLabel(tr(self.tool.name))
         title.setStyleSheet("font-size:15pt; font-weight:700")
         title.setWordWrap(True)
-        desc = QLabel(self.tool.description)
+        desc = QLabel(tr(self.tool.description))
         desc.setWordWrap(True)
         desc.setObjectName("Muted")
         texts = QVBoxLayout()
@@ -356,21 +361,21 @@ class ToolDialog(QDialog):
         multi = self.tool.input_mode == "multi"
         card, inner = self._card("")
         head = QHBoxLayout()
-        title = QLabel("Fichiers")
+        title = QLabel(tr("Fichiers"))
         title.setObjectName("CardTitle")
         self.count_label = QLabel()
         self.count_label.setObjectName("Muted")
         head.addWidget(title)
         head.addWidget(self.count_label, 1)
-        add = QPushButton(icon("add"), "Ajouter…")
+        add = QPushButton(icon("add"), tr("Ajouter…"))
         add.clicked.connect(self._add_files)
         head.addWidget(add)
         self.remove_btn = QPushButton(icon("delete"), "")
-        self.remove_btn.setToolTip("Retirer de la liste (le fichier n'est pas supprimé)")
+        self.remove_btn.setToolTip(tr("Retirer de la liste (le fichier n'est pas supprimé)"))
         self.remove_btn.clicked.connect(self._remove_files)
         self.up_btn, self.down_btn = QPushButton(icon("up"), ""), QPushButton(icon("down"), "")
-        self.up_btn.setToolTip("Monter")
-        self.down_btn.setToolTip("Descendre")
+        self.up_btn.setToolTip(tr("Monter"))
+        self.down_btn.setToolTip(tr("Descendre"))
         self.up_btn.clicked.connect(lambda: self._move(-1))
         self.down_btn.clicked.connect(lambda: self._move(1))
         for button in (self.remove_btn, self.up_btn, self.down_btn):
@@ -379,7 +384,8 @@ class ToolDialog(QDialog):
         for button in (self.up_btn, self.down_btn):
             button.setVisible(multi)  # l'ordre ne compte que si les fichiers sont traités ensemble
         inner.addLayout(head)
-        self.file_list = FileList("Formats : " + ", ".join(e.lstrip(".").upper() for e in self.tool.accepts))
+        self.file_list = FileList(tr("Formats : {formats}",
+                                     formats=", ".join(e.lstrip(".").upper() for e in self.tool.accepts)))
         self.file_list.browse_requested.connect(self._add_files)
         self.file_list.itemSelectionChanged.connect(self._update_count)
         inner.addWidget(self.file_list)
@@ -389,27 +395,27 @@ class ToolDialog(QDialog):
         return card
 
     def _build_destination(self) -> QFrame:
-        card, inner = self._card("Enregistrer dans")
+        card, inner = self._card(tr("Enregistrer dans"))
         row = QHBoxLayout()
         last = self.repo.get_setting("output_dir") if self.repo else None
         self.out_edit = QLineEdit(last or str(default_output_dir()))
-        self.out_edit.setAccessibleName("Dossier de destination")
-        browse = QPushButton("Choisir…")
+        self.out_edit.setAccessibleName(tr("Dossier de destination"))
+        browse = QPushButton(tr("Choisir…"))
         browse.clicked.connect(self._choose_output)
         row.addWidget(self.out_edit, 1)
         row.addWidget(browse)
         inner.addLayout(row)
-        self.add_to_library = QCheckBox("Ajouter les PDF produits à la bibliothèque")
+        self.add_to_library = QCheckBox(tr("Ajouter les PDF produits à la bibliothèque"))
         self.add_to_library.setChecked(True)
-        self.open_folder = QCheckBox("Ouvrir le dossier de destination à la fin")
-        self.edit_after = QCheckBox("Modifier le PDF produit dans l'éditeur à la fin")
+        self.open_folder = QCheckBox(tr("Ouvrir le dossier de destination à la fin"))
+        self.edit_after = QCheckBox(tr("Modifier le PDF produit dans l'éditeur à la fin"))
         self.edit_after.setChecked(bool(self.repo.get_setting(EDIT_AFTER_SAVE_SETTING, False)) if self.repo else False)
         if self.repo:
             self.edit_after.toggled.connect(lambda on: self.repo.set_setting(EDIT_AFTER_SAVE_SETTING, on))
         self.editor_btn = QPushButton()
         self.editor_btn.setFlat(True)
         self.editor_btn.setCursor(Qt.PointingHandCursor)
-        self.editor_btn.setToolTip("Choisir le programme utilisé pour modifier les PDF")
+        self.editor_btn.setToolTip(tr("Choisir le programme utilisé pour modifier les PDF"))
         self.editor_btn.clicked.connect(self._choose_editor)
         self._update_editor_btn()
         self.editor_btn.setVisible(self.repo is not None and self.edit_after.isChecked())
@@ -439,18 +445,18 @@ class ToolDialog(QDialog):
         layout.addWidget(self.status)
         layout.addWidget(self.progress)
         row = QHBoxLayout()
-        self.open_btn = QPushButton("Ouvrir le résultat")
+        self.open_btn = QPushButton(tr("Ouvrir le résultat"))
         self.open_btn.clicked.connect(self._open_result)
-        self.folder_btn = QPushButton(icon("folder"), "Dossier")
-        self.folder_btn.setToolTip("Ouvrir le dossier du résultat")
+        self.folder_btn = QPushButton(icon("folder"), tr("Dossier"))
+        self.folder_btn.setToolTip(tr("Ouvrir le dossier du résultat"))
         self.folder_btn.clicked.connect(self._open_result_folder)
         for button in (self.open_btn, self.folder_btn):
             button.hide()
             row.addWidget(button)
         row.addStretch()
-        self.cancel_btn = QPushButton("Fermer")
+        self.cancel_btn = QPushButton(tr("Fermer"))
         self.cancel_btn.clicked.connect(self._cancel_or_close)
-        self.run_btn = QPushButton("Lancer")
+        self.run_btn = QPushButton(tr("Lancer"))
         self.run_btn.setObjectName("Primary")
         self.run_btn.clicked.connect(self.start)
         row.addWidget(self.cancel_btn)
@@ -469,7 +475,7 @@ class ToolDialog(QDialog):
 
     # --- Éditeur externe ---
     def _update_editor_btn(self) -> None:
-        self.editor_btn.setText(f"Éditeur : {editor_label(self.repo)}…")
+        self.editor_btn.setText(tr("Éditeur : {editor}…", editor=editor_label(self.repo)))
 
     def _choose_editor(self) -> None:
         if choose_editor(self.repo, self):
@@ -481,11 +487,11 @@ class ToolDialog(QDialog):
         failed = open_in_editor(pdfs, self.repo)
         notes = []
         if builtin and len(pdfs) > 1:
-            notes.append("L'éditeur intégré ouvre un document à la fois : seul le premier a été ouvert.")
+            notes.append(tr("L'éditeur intégré ouvre un document à la fois : seul le premier a été ouvert."))
         elif len(pdfs) > MAX_OPEN:
-            notes.append(f"Seuls les {MAX_OPEN} premiers PDF ont été ouverts dans l'éditeur.")
+            notes.append(tr("Seuls les {n} premiers PDF ont été ouverts dans l'éditeur.", n=MAX_OPEN))
         if failed:
-            notes.append("Impossible d'ouvrir dans l'éditeur : " + ", ".join(failed))
+            notes.append(tr("Impossible d'ouvrir dans l'éditeur : ") + ", ".join(failed))
         return "".join(f"<br><span style='color:#B45309'>⚠ {escape(n)}</span>" for n in notes)
 
     # --- Gestion des fichiers ---
@@ -505,7 +511,7 @@ class ToolDialog(QDialog):
         refused = [p.name for p in paths if not self.add_file(p)]
         if refused and self.file_list is not None:
             names = ", ".join(refused[:4]) + ("…" if len(refused) > 4 else "")
-            self._say(f"Format non pris en charge par cet outil : {escape(names)}", "warning")
+            self._say(tr("Format non pris en charge par cet outil : {names}", names=escape(names)), "warning")
         elif not self._running and self.status.property("kind") in ("error", "warning"):
             self._say("")
 
@@ -518,8 +524,8 @@ class ToolDialog(QDialog):
         if self.file_list is not None:
             n = self.file_list.count()
             batch = n > 1 and self.tool.input_mode != "multi"
-            self.count_label.setText("" if not n else f"{n} fichier{'s' if n > 1 else ''}"
-                                     + (", traités l'un après l'autre" if batch else ""))
+            text = "" if not n else tr("1 fichier") if n == 1 else tr("{n} fichiers", n=n)
+            self.count_label.setText(text + (tr(", traités l'un après l'autre") if batch else ""))
             self.file_list.refresh()
             selected = bool(self.file_list.selectedItems())
             self.remove_btn.setEnabled(selected or n == 1)
@@ -527,7 +533,7 @@ class ToolDialog(QDialog):
             self.down_btn.setEnabled(selected and n > 1)
 
     def _add_files(self) -> None:
-        paths, _ = QFileDialog.getOpenFileNames(self, "Ajouter des fichiers", "", ext_filter(self.tool.accepts))
+        paths, _ = QFileDialog.getOpenFileNames(self, tr("Ajouter des fichiers"), "", ext_filter(self.tool.accepts))
         self._add_paths([Path(p) for p in paths])
 
     def _remove_files(self) -> None:
@@ -553,7 +559,7 @@ class ToolDialog(QDialog):
         self._add_paths([Path(url.toLocalFile()) for url in event.mimeData().urls() if url.isLocalFile()])
 
     def _choose_output(self) -> None:
-        d = QFileDialog.getExistingDirectory(self, "Dossier de destination", self.out_edit.text())
+        d = QFileDialog.getExistingDirectory(self, tr("Dossier de destination"), self.out_edit.text())
         if d:
             self.out_edit.setText(d)
 
@@ -565,12 +571,12 @@ class ToolDialog(QDialog):
         """Ce qui empêche de lancer l'outil (le champ à remplir reçoit le curseur), ou une chaîne vide."""
         count, needed = len(self.files()), self.tool.min_inputs
         if count < needed:
-            return "Ajoutez un fichier à traiter." if needed == 1 else f"Ajoutez au moins {needed} fichiers."
+            return tr("Ajoutez un fichier à traiter.") if needed == 1 else tr("Ajoutez au moins {n} fichiers.", n=needed)
         for param in self.tool.params:
             value = self.form.readers[param.name]()
             if param.required and not (value.strip() if isinstance(value, str) else value):
                 self.form.editors[param.name].setFocus()
-                return f"Remplissez le champ « {escape(param.label)} »."
+                return tr("Remplissez le champ « {label} ».", label=escape(tr(param.label)))
         return ""
 
     def start(self) -> None:
@@ -589,8 +595,8 @@ class ToolDialog(QDialog):
         self.run_handle.signals.finished.connect(self._on_finished)
         self.run_handle.signals.failed.connect(self._on_failed)
         self._set_running(True)
-        self._last_message = ""
-        self._say("Traitement en cours…")
+        self._last_message = self._final_message = ""
+        self._say(tr("Traitement en cours…"))
         self.progress.setValue(0)
         self.run_handle.start()
 
@@ -598,7 +604,7 @@ class ToolDialog(QDialog):
         self._running = running
         self.run_btn.setEnabled(not running)
         self.progress.setVisible(running)
-        self.cancel_btn.setText("Annuler" if running else "Fermer")
+        self.cancel_btn.setText(tr("Annuler") if running else tr("Fermer"))
 
     def is_running(self) -> bool:
         return self._running
@@ -606,7 +612,7 @@ class ToolDialog(QDialog):
     def _cancel_or_close(self) -> None:
         if self.is_running():
             self.run_handle.cancel()
-            self._say("Annulation…")
+            self._say(tr("Annulation…"))
         else:
             self.reject()
 
@@ -614,7 +620,7 @@ class ToolDialog(QDialog):
         # Échap ou fermeture pendant un traitement : on annule proprement au lieu d'abandonner le thread.
         if self.is_running():
             self.run_handle.cancel()
-            self._say("Annulation… la fenêtre se fermera à la fin de l'étape en cours.")
+            self._say(tr("Annulation… la fenêtre se fermera à la fin de l'étape en cours."))
             self._close_when_done = True
             return
         super().reject()
@@ -630,6 +636,8 @@ class ToolDialog(QDialog):
         self.progress.setValue(int(max(0.0, min(1.0, fraction)) * 1000))
         if message:
             self._last_message = message
+            if fraction >= 1.0:  # message de fin d'un outil : son bilan (« 970 Ko → 97 Ko », « 3 zones caviardées »)
+                self._final_message = message
             self._say(escape(message))
 
     def _on_finished(self, outputs: list) -> None:
@@ -644,14 +652,15 @@ class ToolDialog(QDialog):
         # Les noms de fichiers viennent de l'extérieur : toujours échappés avant affichage en texte riche.
         names = "<br>".join(escape(p.name) for p in outputs[:4])
         if len(outputs) > 4:
-            names += f"<br>… et {len(outputs) - 4} autre(s)"
+            names += "<br>" + tr("… et {n} autre(s)", n=len(outputs) - 4)
         warnings = self.run_handle.warnings if self.run_handle else []
         notes = "".join(f"<br>⚠ {escape(w)}" for w in warnings[:6])
-        # Dernier message de l'outil : souvent un bilan (« 970 Ko → 97 Ko », « 3 zones caviardées »).
-        summary = "" if self._last_message.startswith("[") or not outputs else self._last_message
-        count = f"{len(outputs)} fichiers créés" if len(outputs) > 1 else ""
-        detail = " · ".join(escape(t) for t in (count, summary if self._is_summary(summary) else "") if t)
-        self._say(f"<b>Terminé</b>{' — ' + detail if detail else ''}<br>{names}{notes}", "warning" if warnings else "ok")
+        # Bilan de l'outil, sauf en traitement par lots (« [2/3] … » ne vaut que pour le dernier fichier).
+        summary = "" if self._final_message.startswith("[") or not outputs else self._final_message
+        count = tr("{n} fichiers créés", n=len(outputs)) if len(outputs) > 1 else ""
+        detail = " · ".join(escape(t) for t in (count, summary) if t)
+        self._say("<b>" + tr("Terminé") + "</b>" + (" — " + detail if detail else "") + f"<br>{names}{notes}",
+                  "warning" if warnings else "ok")
         self._show_result_buttons(outputs)
         pdfs = [p for p in outputs if p.suffix.lower() == ".pdf"]
         if self.add_to_library.isChecked():
@@ -675,10 +684,6 @@ class ToolDialog(QDialog):
         self._say(escape(message).replace("\n", "<br>"), "info" if cancelled else "error")
 
     # --- Résultat ---
-    @staticmethod
-    def _is_summary(message: str) -> bool:
-        return any(word in message for word in ("Ko", "Mo", "(s)", "réduction"))
-
     def _show_result_buttons(self, outputs: list[Path]) -> None:
         self._outputs = outputs
         self.open_btn.setVisible(len(outputs) == 1)

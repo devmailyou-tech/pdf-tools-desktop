@@ -18,6 +18,7 @@ from .responsive import ElidedLabel, group, set_compact
 from ..core import ToolError, registry
 from ..data.repository import Document
 from ..services.library import Library
+from ..i18n import number, tr
 
 COLUMNS = [("", "fav"), ("Nom", "name"), ("Pages", "pages"), ("Taille", "size"), ("Catégorie", "category"),
            ("Tags", "tags"), ("Ouvert le", "opened"), ("Dossier", "folder")]
@@ -33,7 +34,7 @@ COMPACT_WIDTH, NARROW_WIDTH = 900, 820   # boutons réduits aux icônes ; pannea
 def human_size(n: int) -> str:
     for unit in ("o", "Ko", "Mo", "Go"):
         if n < 1024 or unit == "Go":
-            return f"{n:.0f} {unit}" if unit == "o" else f"{n:.1f} {unit}"
+            return tr("{size} " + unit, size=number(n, 0 if unit == "o" else 1))
         n /= 1024
     return str(n)
 
@@ -56,7 +57,7 @@ class DocumentModel(QAbstractTableModel):
 
     def headerData(self, section, orientation, role=Qt.DisplayRole):
         if orientation == Qt.Horizontal and role == Qt.DisplayRole:
-            return COLUMNS[section][0]
+            return tr(COLUMNS[section][0]) if COLUMNS[section][0] else ""
         return None
 
     def data(self, index, role=Qt.DisplayRole):
@@ -114,7 +115,7 @@ class DetailsPanel(QWidget):
         layout = QVBoxLayout(body)
         layout.setContentsMargins(12, 8, 12, 12)
         layout.setSpacing(10)
-        self.title = QLabel("Aucun document sélectionné")
+        self.title = QLabel(tr("Aucun document sélectionné"))
         self.title.setTextFormat(Qt.PlainText)
         self.title.setObjectName("SectionTitle")
         self.title.setWordWrap(True)
@@ -125,19 +126,19 @@ class DetailsPanel(QWidget):
         form = QFormLayout()
         form.setRowWrapPolicy(QFormLayout.WrapAllRows)
         form.setVerticalSpacing(6)
-        self.favorite = QCheckBox("Favori")
+        self.favorite = QCheckBox(tr("Favori"))
         self.category = QComboBox()
         self.tags = QLineEdit()
-        self.tags.setPlaceholderText("séparés par des virgules")
+        self.tags.setPlaceholderText(tr("séparés par des virgules"))
         self.notes = QPlainTextEdit()
-        self.notes.setPlaceholderText("Notes personnelles…")
+        self.notes.setPlaceholderText(tr("Notes personnelles…"))
         self.notes.setMinimumHeight(70)
         self.notes.setMaximumHeight(180)
         form.addRow(self.favorite)
-        form.addRow("Catégorie", self.category)
-        form.addRow("Tags", self.tags)
-        form.addRow("Notes", self.notes)
-        self.save_btn = QPushButton("Enregistrer")
+        form.addRow(tr("Catégorie"), self.category)
+        form.addRow(tr("Tags"), self.tags)
+        form.addRow(tr("Notes"), self.notes)
+        self.save_btn = QPushButton(tr("Enregistrer"))
         self.save_btn.setObjectName("Primary")
         self.save_btn.clicked.connect(self.save)
         layout.addWidget(self.title)
@@ -154,10 +155,10 @@ class DetailsPanel(QWidget):
         current = self.category.currentData()
         self.category.blockSignals(True)
         self.category.clear()
-        self.category.addItem("— Aucune —", None)
+        self.category.addItem(tr("— Aucune —"), None)
         for c in self.library.repo.categories():
             self.category.addItem(c["name"], c["id"])
-        self.category.addItem("＋ Nouvelle catégorie…", "new")
+        self.category.addItem(tr("＋ Nouvelle catégorie…"), "new")
         idx = self.category.findData(current)
         self.category.setCurrentIndex(max(0, idx))
         self.category.blockSignals(False)
@@ -169,8 +170,8 @@ class DetailsPanel(QWidget):
             w.setEnabled(enabled)
         self.reload_categories()
         if not doc:
-            self.title.setText("Aucun document sélectionné")
-            self.info.setText("Sélectionnez un document pour voir et modifier ses informations.")
+            self.title.setText(tr("Aucun document sélectionné"))
+            self.info.setText(tr("Sélectionnez un document pour voir et modifier ses informations."))
             self.tags.clear()
             self.notes.clear()
             self.favorite.setChecked(False)
@@ -182,11 +183,13 @@ class DetailsPanel(QWidget):
         breakable = e(doc.path).replace("\\", "\\&#8203;").replace("/", "/&#8203;")
         # Titre/auteur proviennent du PDF (contenu non fiable) : échappement obligatoire.
         self.info.setText(
-            f"{doc.page_count} page(s) · {human_size(doc.size)}"
-            f"{' · protégé' if doc.is_encrypted else ''}<br>"
-            f"Titre : {e(doc.title) or '—'}<br>Auteur : {e(doc.author) or '—'}<br>"
-            f"Ajouté : {doc.created_at[:16]}<br>Modifié : {doc.updated_at[:16]}<br>"
-            f"<span style='color:{'#6B7280' if exists else '#B91C1C'}'>{breakable}</span>")
+            tr("{pages} page(s) · {size}", pages=doc.page_count, size=human_size(doc.size))
+            + (" · " + tr("protégé") if doc.is_encrypted else "") + "<br>"
+            + tr("Titre : {title}", title=e(doc.title) or "—") + "<br>"
+            + tr("Auteur : {author}", author=e(doc.author) or "—") + "<br>"
+            + tr("Ajouté : {date}", date=doc.created_at[:16]) + "<br>"
+            + tr("Modifié : {date}", date=doc.updated_at[:16]) + "<br>"
+            + f"<span style='color:{'#6B7280' if exists else '#B91C1C'}'>{breakable}</span>")
         self.favorite.setChecked(doc.is_favorite)
         self.category.setCurrentIndex(max(0, self.category.findData(doc.category_id)))
         self.tags.setText(", ".join(doc.tags))
@@ -197,7 +200,7 @@ class DetailsPanel(QWidget):
             return
         cat = self.category.currentData()
         if cat == "new":
-            name, ok = QInputDialog.getText(self, "Nouvelle catégorie", "Nom :")
+            name, ok = QInputDialog.getText(self, tr("Nouvelle catégorie"), tr("Nom :"))
             if not ok or not name.strip():
                 return
             cat = self.library.repo.add_category(name)
@@ -240,17 +243,18 @@ class LibraryPage(QWidget):
             return b
 
         imports = group(
-            button("Importer des PDF", "add", self.import_requested.emit, "Importer des PDF (Ctrl+I)", primary=True),
-            button("Dossier", "folder", self.import_folder_requested.emit, "Importer tous les PDF d'un dossier"),
-            button("Nouveau", "new", self.create_requested.emit, "Créer un PDF vierge (Ctrl+N)"), spacing=6)
+            button(tr("Importer des PDF"), "add", self.import_requested.emit, tr("Importer des PDF (Ctrl+I)"),
+                   primary=True),
+            button(tr("Dossier"), "folder", self.import_folder_requested.emit, tr("Importer tous les PDF d'un dossier")),
+            button(tr("Nouveau"), "new", self.create_requested.emit, tr("Créer un PDF vierge (Ctrl+N)")), spacing=6)
         self.action_buttons = [
-            button("Ouvrir", "viewer", self.open_selected, "Ouvrir dans le lecteur"),
-            button("Modifier", "editor", self.edit_builtin, "Modifier le texte et les images dans l'éditeur"),
-            button("Renommer", "rename", self.rename_selected, "Renommer (F2)"),
-            button("Copier", "copy", self.copy_selected, "Copier vers un dossier"),
-            button("Supprimer", "delete", self.delete_selected, "Supprimer (Suppr)"),
-            button("Favori", "favorite", self.toggle_favorite, "Ajouter aux favoris ou en retirer")]
-        self.tools_btn = QPushButton("Outils")
+            button(tr("Ouvrir"), "viewer", self.open_selected, tr("Ouvrir dans le lecteur")),
+            button(tr("Modifier"), "editor", self.edit_builtin, tr("Modifier le texte et les images dans l'éditeur")),
+            button(tr("Renommer"), "rename", self.rename_selected, tr("Renommer (F2)")),
+            button(tr("Copier"), "copy", self.copy_selected, tr("Copier vers un dossier")),
+            button(tr("Supprimer"), "delete", self.delete_selected, tr("Supprimer (Suppr)")),
+            button(tr("Favori"), "favorite", self.toggle_favorite, tr("Ajouter aux favoris ou en retirer"))]
+        self.tools_btn = QPushButton(tr("Outils"))
         self.tools_btn.setObjectName("WithMenu")
         self.tools_btn.setMenu(self._tools_menu())
         actions = QHBoxLayout()
@@ -260,7 +264,7 @@ class LibraryPage(QWidget):
 
         self.filters = QBoxLayout(QBoxLayout.LeftToRight)
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Rechercher par nom, titre, auteur, tag, notes ou contenu du PDF…")
+        self.search.setPlaceholderText(tr("Rechercher par nom, titre, auteur, tag, notes ou contenu du PDF…"))
         self.search.setClearButtonEnabled(True)
         self._search_timer = QTimer(self, singleShot=True, interval=250)
         self._search_timer.timeout.connect(self.refresh)
@@ -271,7 +275,7 @@ class LibraryPage(QWidget):
         for label, key in (("Trier : nom", "name"), ("Trier : récemment ouverts", "recent"),
                            ("Trier : date d'ajout", "added"), ("Trier : taille", "size"),
                            ("Trier : nombre de pages", "pages")):
-            self.sort.addItem(label, key)
+            self.sort.addItem(tr(label), key)
         for combo in (self.category_filter, self.tag_filter, self.sort):
             combo.currentIndexChanged.connect(lambda _: self.refresh())
             combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
@@ -280,8 +284,8 @@ class LibraryPage(QWidget):
         self.details_btn.setIcon(icon("details", "#4B5263", 16))
         self.details_btn.setCheckable(True)
         self.details_btn.setChecked(True)
-        self.details_btn.setToolTip("Afficher ou masquer les détails du document")
-        self.details_btn.setAccessibleName("Détails")
+        self.details_btn.setToolTip(tr("Afficher ou masquer les détails du document"))
+        self.details_btn.setAccessibleName(tr("Détails"))
         self.details_btn.toggled.connect(lambda on: self.details.setVisible(on))
         combos = QHBoxLayout()
         for w in (self.category_filter, self.tag_filter, self.sort):
@@ -313,9 +317,9 @@ class LibraryPage(QWidget):
         self.table.customContextMenuRequested.connect(self._context_menu)
         self.table.selectionModel().selectionChanged.connect(lambda *_: self._on_selection())
 
-        self.empty_hint = QLabel("Votre bibliothèque est vide.\n\nGlissez-déposez des PDF ici ou cliquez sur "
-                                 "« Importer des PDF ».\nLes fichiers restent à leur emplacement : seul le "
-                                 "catalogue est enregistré.")
+        self.empty_hint = QLabel(tr("Votre bibliothèque est vide.\n\nGlissez-déposez des PDF ici ou cliquez sur « "
+                                    "Importer des PDF ».\nLes fichiers restent à leur emplacement : seul le "
+                                    "catalogue est enregistré."))
         self.empty_hint.setObjectName("DropHint")
         self.empty_hint.setAlignment(Qt.AlignCenter)
         self.empty_hint.setWordWrap(True)
@@ -385,14 +389,16 @@ class LibraryPage(QWidget):
     # --- Données ---
     def set_mode(self, mode: str) -> None:
         self.mode = mode
-        self.title.setText(MODES[mode][0])
+        self.title.setText(tr(MODES[mode][0]))
         self.reload_filters()
         self.refresh()
 
     def reload_filters(self) -> None:
         for combo, items, label in (
-            (self.category_filter, [(c["name"], c["id"]) for c in self.library.repo.categories()], "Toutes catégories"),
-            (self.tag_filter, [(f"#{name} ({n})", name) for name, n in self.library.repo.tags()], "Tous les tags"),
+            (self.category_filter, [(c["name"], c["id"]) for c in self.library.repo.categories()],
+             tr("Toutes catégories")),
+            (self.tag_filter, [(f"#{name} ({n})", name) for name, n in self.library.repo.tags()],
+             tr("Tous les tags")),
         ):
             current = combo.currentData()
             combo.blockSignals(True)
@@ -411,7 +417,8 @@ class LibraryPage(QWidget):
                                       sort=self.sort.currentData() or "name", **opts)
         self.model.set_documents(docs)
         total = self.library.repo.count()
-        self.count.setText(f"{len(docs)} document(s)" + (f" sur {total}" if len(docs) != total else ""))
+        self.count.setText(tr("{n} document(s)", n=len(docs)) if len(docs) == total
+                           else tr("{n} document(s) sur {total}", n=len(docs), total=total))
         empty = total == 0
         self.table.setVisible(not empty)
         self.empty_hint.setVisible(empty)
@@ -445,13 +452,13 @@ class LibraryPage(QWidget):
         self.refresh()
 
     def _missing_file(self, doc: Document, message: str) -> None:
-        box = QMessageBox(QMessageBox.Warning, "Fichier introuvable", message, parent=self)
-        locate = box.addButton("Localiser…", QMessageBox.AcceptRole)
-        remove = box.addButton("Retirer du catalogue", QMessageBox.DestructiveRole)
-        box.addButton("Annuler", QMessageBox.RejectRole)
+        box = QMessageBox(QMessageBox.Warning, tr("Fichier introuvable"), message, parent=self)
+        locate = box.addButton(tr("Localiser…"), QMessageBox.AcceptRole)
+        remove = box.addButton(tr("Retirer du catalogue"), QMessageBox.DestructiveRole)
+        box.addButton(tr("Annuler"), QMessageBox.RejectRole)
         box.exec()
         if box.clickedButton() is locate:
-            path, _ = QFileDialog.getOpenFileName(self, f"Localiser {doc.name}", "", "PDF (*.pdf)")
+            path, _ = QFileDialog.getOpenFileName(self, tr("Localiser {name}", name=doc.name), "", tr("PDF (*.pdf)"))
             if path:
                 self.library.relocate(doc.id, path)
         elif box.clickedButton() is remove:
@@ -463,38 +470,38 @@ class LibraryPage(QWidget):
         if len(docs) != 1:
             return
         d = docs[0]
-        name, ok = QInputDialog.getText(self, "Renommer", "Nouveau nom du fichier :", text=Path(d.name).stem)
+        name, ok = QInputDialog.getText(self, tr("Renommer"), tr("Nouveau nom du fichier :"), text=Path(d.name).stem)
         if ok and name.strip():
             try:
                 self.library.rename(d.id, name)
-                self.status.emit(f"Renommé en « {name} ».")
+                self.status.emit(tr("Renommé en « {name} ».", name=name))
             except (ToolError, OSError) as exc:
-                dialogs.warning(self, "Renommer", str(exc))
+                dialogs.warning(self, tr("Renommer"), str(exc))
             self.refresh()
 
     def copy_selected(self) -> None:
         docs = self.selected_docs()
         if not docs:
             return
-        dest = QFileDialog.getExistingDirectory(self, "Copier vers… (Annuler = même dossier)")
+        dest = QFileDialog.getExistingDirectory(self, tr("Copier vers… (Annuler = même dossier)"))
         for d in docs:
             try:
                 self.library.copy(d.id, dest or None)
             except (ToolError, OSError) as exc:
-                dialogs.warning(self, "Copier", f"{d.name} : {exc}")
-        self.status.emit(f"{len(docs)} document(s) copié(s).")
+                dialogs.warning(self, tr("Copier"), f"{d.name} : {exc}")
+        self.status.emit(tr("{n} document(s) copié(s).", n=len(docs)))
         self.refresh()
 
     def delete_selected(self) -> None:
         docs = self.selected_docs()
         if not docs:
             return
-        box = QMessageBox(QMessageBox.Question, "Supprimer",
-                          f"Supprimer {len(docs)} document(s) ?\n\n" + "\n".join(d.name for d in docs[:8]),
+        box = QMessageBox(QMessageBox.Question, tr("Supprimer"),
+                          tr("Supprimer {n} document(s) ?\n\n", n=len(docs)) + "\n".join(d.name for d in docs[:8]),
                           parent=self)
-        catalog = box.addButton("Retirer du catalogue", QMessageBox.AcceptRole)
-        trash = box.addButton("Mettre le fichier à la corbeille", QMessageBox.DestructiveRole)
-        box.addButton("Annuler", QMessageBox.RejectRole)
+        catalog = box.addButton(tr("Retirer du catalogue"), QMessageBox.AcceptRole)
+        trash = box.addButton(tr("Mettre le fichier à la corbeille"), QMessageBox.DestructiveRole)
+        box.addButton(tr("Annuler"), QMessageBox.RejectRole)
         box.exec()
         clicked = box.clickedButton()
         if clicked not in (catalog, trash):
@@ -506,8 +513,8 @@ class LibraryPage(QWidget):
             except Exception as exc:
                 errors.append(f"{d.name} : {exc}")
         if errors:
-            dialogs.warning(self, "Supprimer", "\n".join(errors))
-        self.status.emit(f"{len(docs) - len(errors)} document(s) supprimé(s).")
+            dialogs.warning(self, tr("Supprimer"), "\n".join(errors))
+        self.status.emit(tr("{v} document(s) supprimé(s).", v=len(docs) - len(errors)))
         self.reload_filters()
         self.refresh()
 
@@ -524,10 +531,10 @@ class LibraryPage(QWidget):
     def _tools_menu(self) -> QMenu:
         menu = QMenu(self)
         for category, tools in registry.by_category().items():
-            sub = menu.addMenu(category)
+            sub = menu.addMenu(tr(category))
             for t in tools:
                 if ".pdf" in t.accepts:
-                    sub.addAction(t.name, lambda tid=t.id: self.tool_requested.emit(
+                    sub.addAction(tr(t.name), lambda tid=t.id: self.tool_requested.emit(
                         tid, [d.path for d in self.selected_docs()]))
         return menu
 
@@ -536,43 +543,43 @@ class LibraryPage(QWidget):
         if not docs:
             return
         if not Path(docs[0].path).exists():
-            dialogs.warning(self, "Éditeur", "Le fichier sélectionné est introuvable sur le disque.")
+            dialogs.warning(self, tr("Éditeur"), tr("Le fichier sélectionné est introuvable sur le disque."))
             return
         self.edit_requested.emit(docs[0].path)
 
     def edit_selected(self) -> None:
         docs = [d for d in self.selected_docs() if Path(d.path).exists()]
         if not docs:
-            dialogs.warning(self, "Éditeur PDF", "Le fichier sélectionné est introuvable sur le disque.")
+            dialogs.warning(self, tr("Éditeur PDF"), tr("Le fichier sélectionné est introuvable sur le disque."))
             return
         failed = open_in_editor([Path(d.path) for d in docs], self.library.repo)
         if failed:
-            dialogs.warning(self, "Éditeur PDF", "Impossible d'ouvrir dans l'éditeur :\n" + "\n".join(failed)
-                            + "\n\nVérifiez l'éditeur choisi (menu Fichier > Choisir l'éditeur PDF…).")
+            dialogs.warning(self, tr("Éditeur PDF"), tr("Impossible d'ouvrir dans l'éditeur :\n") + "\n".join(failed)
+                            + tr("\n\nVérifiez l'éditeur choisi (menu Fichier > Choisir l'éditeur PDF…)."))
 
     def _context_menu(self, pos) -> None:
         if not self.selected_docs():
             return
         menu = QMenu(self)
-        menu.addAction("Ouvrir", self.open_selected)
-        menu.addAction("Ouvrir avec l'application par défaut", lambda: [
+        menu.addAction(tr("Ouvrir"), self.open_selected)
+        menu.addAction(tr("Ouvrir avec l'application par défaut"), lambda: [
             QDesktopServices.openUrl(QUrl.fromLocalFile(d.path)) for d in self.selected_docs()])
-        menu.addAction("✎ Modifier dans l'éditeur intégré", self.edit_builtin)
+        menu.addAction(tr("✎ Modifier dans l'éditeur intégré"), self.edit_builtin)
         if editor_mode(self.library.repo) != BUILTIN:
-            menu.addAction(f"Modifier avec : {editor_label(self.library.repo)}", self.edit_selected)
-        menu.addAction("Afficher dans le dossier", lambda: QDesktopServices.openUrl(
+            menu.addAction(tr("Modifier avec : {editor}", editor=editor_label(self.library.repo)), self.edit_selected)
+        menu.addAction(tr("Afficher dans le dossier"), lambda: QDesktopServices.openUrl(
             QUrl.fromLocalFile(str(Path(self.selected_docs()[0].path).parent))))
         menu.addSeparator()
-        menu.addAction("Renommer (F2)", self.rename_selected)
-        menu.addAction("Copier…", self.copy_selected)
-        menu.addAction("Favori ★", self.toggle_favorite)
-        menu.addAction("Actualiser les informations", self._refresh_selected)
+        menu.addAction(tr("Renommer (F2)"), self.rename_selected)
+        menu.addAction(tr("Copier…"), self.copy_selected)
+        menu.addAction(tr("Favori ★"), self.toggle_favorite)
+        menu.addAction(tr("Actualiser les informations"), self._refresh_selected)
         menu.addSeparator()
         tools = self._tools_menu()
-        tools.setTitle("Outils")
+        tools.setTitle(tr("Outils"))
         menu.addMenu(tools)
         menu.addSeparator()
-        menu.addAction("Supprimer… (Suppr)", self.delete_selected)
+        menu.addAction(tr("Supprimer… (Suppr)"), self.delete_selected)
         menu.exec(self.table.viewport().mapToGlobal(pos))
 
     def _refresh_selected(self) -> None:
@@ -580,5 +587,5 @@ class LibraryPage(QWidget):
             try:
                 self.library.refresh(d.id)
             except ToolError as exc:
-                dialogs.warning(self, "Actualiser", str(exc))
+                dialogs.warning(self, tr("Actualiser"), str(exc))
         self.refresh()

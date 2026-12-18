@@ -17,6 +17,7 @@ from ..textdraw import TextPen
 from ..tool import SECURITY, Param, ToolError, tool
 from .edit import CUSTOM_POSITION, POSITIONS, anchor_point, place_image
 from .organize import PAGES_HELP
+from ...i18n import tr
 
 
 @tool("protect", "Protéger par mot de passe", SECURITY,
@@ -37,10 +38,10 @@ def protect(ctx, inputs, user_password, owner_password, allow_print, allow_copy,
 
     src = inputs[0]
     if owner_password and owner_password == user_password:
-        raise ToolError("Le mot de passe propriétaire doit être différent du mot de passe d'ouverture : "
-                        "sinon toute personne pouvant ouvrir le document pourrait lever les restrictions.")
+        raise ToolError(tr("Le mot de passe propriétaire doit être différent du mot de passe d'ouverture : sinon "
+                           "toute personne pouvant ouvrir le document pourrait lever les restrictions."))
     if len(user_password) < 6:
-        ctx.warn("Mot de passe d'ouverture court (moins de 6 caractères) : il peut être deviné facilement.")
+        ctx.warn(tr("Mot de passe d'ouverture court (moins de 6 caractères) : il peut être deviné facilement."))
     # Sans mot de passe propriétaire, on en génère un aléatoire (jamais stocké) : sinon le mot de passe
     # d'ouverture donnerait aussi les droits propriétaire et les restrictions seraient sans effet.
     owner = owner_password or secrets.token_urlsafe(32)
@@ -53,7 +54,7 @@ def protect(ctx, inputs, user_password, owner_password, allow_print, allow_copy,
     )
     with open_pike(src) as pdf:
         if pdf.is_encrypted:
-            raise ToolError(f"{src.name} est déjà protégé : déverrouillez-le d'abord.")
+            raise ToolError(tr("{name} est déjà protégé : déverrouillez-le d'abord.", name=src.name))
         pdf.save(target, encryption=pikepdf.Encryption(
             owner=owner, user=user_password, R=6, allow=permissions, metadata=True))
     return [target]
@@ -74,11 +75,10 @@ def unlock(ctx, inputs, password):
     target = ctx.output_path(src, "deverrouille")
     with open_pike(src, password) as pdf:
         if not pdf.is_encrypted:
-            ctx.warn("Le document n'était pas protégé.")
+            ctx.warn(tr("Le document n'était pas protégé."))
         elif not pdf.owner_password_matched and _has_restrictions(pdf.allow):
-            raise ToolError("Ce document comporte des restrictions définies par son propriétaire "
-                            "(copie, modification ou impression). Saisissez le mot de passe propriétaire "
-                            "pour les lever.")
+            raise ToolError(tr("Ce document comporte des restrictions définies par son propriétaire (copie, "
+                               "modification ou impression). Saisissez le mot de passe propriétaire pour les lever."))
         pdf.save(target)
     return [target]
 
@@ -205,9 +205,9 @@ def redact(ctx, inputs, terms, patterns, regex, case_sensitive, replacement, fil
         try:
             regexes.append(re.compile(regex, 0 if case_sensitive else re.IGNORECASE))
         except re.error as exc:
-            raise ToolError(f"Expression régulière invalide : {exc}") from None
+            raise ToolError(tr("Expression régulière invalide : {exc}", exc=exc)) from None
     if not term_list and not regexes:
-        raise ToolError("Indiquez au moins un terme, un motif ou une expression régulière.")
+        raise ToolError(tr("Indiquez au moins un terme, un motif ou une expression régulière."))
 
     color = (0, 0, 0) if fill == "Noir" else (1, 1, 1)
     pen = TextPen(replacement, 10, color=tuple(1 - c for c in color)) if replacement else None
@@ -215,7 +215,7 @@ def redact(ctx, inputs, terms, patterns, regex, case_sensitive, replacement, fil
     with open_pdf(src) as doc:
         targets = parse_pages(pages, doc.page_count)
         for i, p in enumerate(targets):
-            ctx.step(i, len(targets), f"Page {p + 1}")
+            ctx.step(i, len(targets), tr("Page {v}", v=p + 1))
             page = doc[p]
             rects: list[pymupdf.Rect] = []
             for term in term_list:
@@ -234,14 +234,14 @@ def redact(ctx, inputs, terms, patterns, regex, case_sensitive, replacement, fil
                 count += len(rects)
         count += _scrub_hidden_places(doc, term_list, regexes, case_sensitive, ctx)
         if not count:
-            raise ToolError("Aucune occurrence trouvée : rien n'a été caviardé.")
+            raise ToolError(tr("Aucune occurrence trouvée : rien n'a été caviardé."))
         # Les métadonnées peuvent contenir les données masquées : on les retire systématiquement.
         doc.set_metadata({})
         doc.del_xml_metadata()
         target = ctx.output_path(src, "caviarde")
         doc.save(str(target), garbage=4, deflate=True, clean=True)
     strip_document_info(target)
-    ctx.progress(1.0, f"{count} zone(s) caviardée(s)")
+    ctx.progress(1.0, tr("{count} zone(s) caviardée(s)", count=count))
     return [target]
 
 
@@ -303,7 +303,7 @@ def _scrub_hidden_places(doc, terms, regexes, case_sensitive, ctx) -> int:
             data = ""
         if matches(data) or matches(name):
             doc.embfile_del(name)
-            ctx.warn(f"Pièce jointe « {name} » supprimée : elle contenait une donnée caviardée.")
+            ctx.warn(tr("Pièce jointe « {name} » supprimée : elle contenait une donnée caviardée.", name=name))
             found += 1
     return found
 
@@ -323,17 +323,18 @@ def _scrub_hidden_places(doc, terms, regexes, case_sensitive, ctx) -> int:
       ])
 def sign_visual(ctx, inputs, image, signer, add_date, page, position, width, x, y):
     if not image and not signer:
-        raise ToolError("Indiquez une image de signature et/ou le nom du signataire.")
+        raise ToolError(tr("Indiquez une image de signature et/ou le nom du signataire."))
     src = inputs[0]
     with open_pdf(src) as doc:
         if page > doc.page_count:
-            raise ToolError(f"Le document n'a que {doc.page_count} pages.")
+            raise ToolError(tr("Le document n'a que {page_count} pages.", page_count=doc.page_count))
         p = doc[(page or doc.page_count) - 1]
         label_lines = []
         if signer:
-            label_lines.append(f"Signé par {signer}")
+            label_lines.append(tr("Signé par {name}", name=signer))
         if add_date:
-            label_lines.append(f"le {datetime.now().strftime('%d/%m/%Y à %H:%M')}")
+            now = datetime.now()
+            label_lines.append(tr("le {date} à {time}", date=f"{now:%d/%m/%Y}", time=f"{now:%H:%M}"))
         label = "\n".join(label_lines)
         label_h = 11 * 1.2 * len(label_lines)
         img_h = 0.0
@@ -367,10 +368,10 @@ def sign_digital(ctx, inputs, certificate, passphrase, reason, location, field_n
     src = inputs[0]
     with open_pdf(src, need=None) as doc:
         if doc.is_encrypted or (doc.permissions != -4 and not doc.permissions & pymupdf.PDF_PERM_ANNOTATE):
-            raise ToolError("Ce document est chiffré ou restreint : déverrouillez-le avant de le signer.")
+            raise ToolError(tr("Ce document est chiffré ou restreint : déverrouillez-le avant de le signer."))
         if doc.is_repaired:
-            raise ToolError("Ce document est endommagé : réparez-le (par ex. avec « Supprimer les objets "
-                            "inutilisés ») avant de le signer.")
+            raise ToolError(tr("Ce document est endommagé : réparez-le (par ex. avec « Supprimer les objets "
+                               "inutilisés ») avant de le signer."))
         # Un champ déjà signé ne peut pas resservir : « Signature1 » devient « Signature2 », etc.
         signed = {w.field_name for p in doc for w in p.widgets(types=[pymupdf.PDF_WIDGET_TYPE_SIGNATURE]) if w.is_signed}
     field_name = field_name.strip() or "Signature1"
@@ -381,11 +382,11 @@ def sign_digital(ctx, inputs, certificate, passphrase, reason, location, field_n
         signer = signers.SimpleSigner.load_pkcs12(pfx_file=certificate,
                                                   passphrase=passphrase.encode() if passphrase else None)
     except Exception as exc:
-        raise ToolError(f"Certificat illisible ou mot de passe incorrect : {exc}") from None
+        raise ToolError(tr("Certificat illisible ou mot de passe incorrect : {exc}", exc=exc)) from None
     if signer is None:
-        raise ToolError("Certificat illisible ou mot de passe incorrect.")
+        raise ToolError(tr("Certificat illisible ou mot de passe incorrect."))
     target = ctx.output_path(src, "signe_numerique")
-    ctx.progress(0.3, "Calcul de la signature…")
+    ctx.progress(0.3, tr("Calcul de la signature…"))
     try:
         with open(src, "rb") as inf:
             writer = IncrementalPdfFileWriter(inf, strict=False)
@@ -395,7 +396,7 @@ def sign_digital(ctx, inputs, certificate, passphrase, reason, location, field_n
                 signers.sign_pdf(writer, meta, signer=signer, output=outf)
     except Exception as exc:
         target.unlink(missing_ok=True)
-        raise ToolError(f"Échec de la signature : {exc}") from None
+        raise ToolError(tr("Échec de la signature : {exc}", exc=exc)) from None
     return [target]
 
 
@@ -419,7 +420,8 @@ def verify_signatures(path: Path) -> list[dict]:
     except Exception as exc:
         if f:
             f.close()  # sinon le fichier reste verrouillé sous Windows
-        raise ToolError(f"Impossible d'analyser {Path(path).name} : fichier endommagé ou chiffré ({exc}).") from exc
+        raise ToolError(tr("Impossible d'analyser {name} : fichier endommagé ou chiffré ({exc}).",
+                           name=Path(path).name, exc=exc)) from exc
     with f:
         for sig in signatures:
             try:
@@ -433,15 +435,15 @@ def verify_signatures(path: Path) -> list[dict]:
                 harmless = level in (ModificationLevel.NONE, ModificationLevel.LTA_UPDATES)
                 unmodified = covers_all or (harmless and status.docmdp_ok is not False)
                 if covers_all:
-                    modif = "aucune"
+                    modif = tr("aucune")
                 elif harmless:
-                    modif = "aucune modification du contenu (mises à jour techniques uniquement)"
+                    modif = tr("aucune modification du contenu (mises à jour techniques uniquement)")
                 elif level == ModificationLevel.FORM_FILLING:
-                    modif = "remplissage de formulaire après signature"
+                    modif = tr("remplissage de formulaire après signature")
                 elif level == ModificationLevel.ANNOTATIONS:
-                    modif = "annotations ajoutées après signature"
+                    modif = tr("annotations ajoutées après signature")
                 else:
-                    modif = "CONTENU MODIFIÉ APRÈS SIGNATURE"
+                    modif = tr("CONTENU MODIFIÉ APRÈS SIGNATURE")
                 results.append({
                     "champ": sig.field_name,
                     "signataire": cert.subject.human_friendly if cert else "?",
@@ -465,29 +467,34 @@ def verify_signatures(path: Path) -> list[dict]:
 def verify_signature(ctx, inputs):
     src = inputs[0]
     results = verify_signatures(src)
-    lines = [f"Rapport de vérification : {src.name}", f"Date : {datetime.now():%d/%m/%Y %H:%M}", ""]
+    lines = [tr("Rapport de vérification : {name}", name=src.name),
+             tr("Date : {date}", date=f"{datetime.now():%d/%m/%Y %H:%M}"), ""]
     if not results:
-        lines.append("Aucune signature numérique trouvée dans ce document.")
+        lines.append(tr("Aucune signature numérique trouvée dans ce document."))
     for r in results:
-        lines.append(f"• Champ : {r.get('champ')}")
+        lines.append(tr("• Champ : {field}", field=r.get("champ")))
         if "erreur" in r:
-            lines.append(f"  ✗ Erreur de validation : {r['erreur']}")
+            lines.append("  " + tr("✗ Erreur de validation : {message}", message=r["erreur"]))
             continue
-        lines += [
-            f"  Signataire  : {r['signataire']}",
-            f"  Émetteur    : {r['emetteur']}",
-            f"  Date        : {r['date_signature']}",
-            f"  Intégrité   : {'✓ document non modifié depuis la signature' if r['integrite_ok'] else '✗ SIGNATURE INVALIDE OU DOCUMENT MODIFIÉ'}",
-            f"  Signature   : {'✓ cryptographiquement valide' if r['signature_cryptographique_ok'] else '✗ invalide'}",
-            f"  Modifié après signature : {r['modifications_apres_signature']}",
-            f"  Couverture  : {r['couvre_tout_le_document']}",
-            f"  Confiance   : {'✓ certificat reconnu' if r['certificat_de_confiance'] else '⚠ certificat non reconnu (auto-signé ou autorité inconnue)'}",
-            "",
-        ]
+        integrity = (tr("✓ document non modifié depuis la signature") if r["integrite_ok"]
+                     else tr("✗ SIGNATURE INVALIDE OU DOCUMENT MODIFIÉ"))
+        signature = tr("✓ cryptographiquement valide") if r["signature_cryptographique_ok"] else tr("✗ invalide")
+        trust = (tr("✓ certificat reconnu") if r["certificat_de_confiance"]
+                 else tr("⚠ certificat non reconnu (auto-signé ou autorité inconnue)"))
+        lines += ["  " + line for line in (
+            tr("Signataire : {value}", value=r["signataire"]),
+            tr("Émetteur : {value}", value=r["emetteur"]),
+            tr("Date : {date}", date=r["date_signature"]),
+            tr("Intégrité : {value}", value=integrity),
+            tr("Signature : {value}", value=signature),
+            tr("Modifié après signature : {value}", value=r["modifications_apres_signature"]),
+            tr("Couverture : {value}", value=r["couvre_tout_le_document"]),
+            tr("Confiance : {value}", value=trust),
+        )] + [""]
     report = ctx.output_path(src, "verification", ".txt")
     report.write_text("\n".join(lines), encoding="utf-8")
     json_path = report.with_suffix(".json")
     json_path.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
     ok = sum(1 for r in results if r.get("integrite_ok"))
-    ctx.progress(1.0, f"{len(results)} signature(s), {ok} intègre(s)")
+    ctx.progress(1.0, tr("{n} signature(s), {ok} intègre(s)", n=len(results), ok=ok))
     return [report, json_path]

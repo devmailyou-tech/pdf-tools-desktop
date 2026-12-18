@@ -29,6 +29,7 @@ from .responsive import ElidedLabel, FlowLayout, group, set_compact
 from .text_item import TextBox, z_order
 from .theme import ACCENT, CANVAS
 from .viewer import page_to_qimage
+from ..i18n import tr
 
 RENDER_ZOOM = 2.0          # résolution du fond de page (2 px par point : net jusqu'à 200 %)
 HANDLE = 9.0               # taille de la poignée de redimensionnement (points)
@@ -398,7 +399,7 @@ class EditorPage(QWidget):
         # --- Barre du haut : fichier + enregistrement ---
         top = QHBoxLayout()
         top.setSpacing(8)
-        self.title = ElidedLabel("Éditeur", Qt.ElideMiddle)
+        self.title = ElidedLabel(tr("Éditeur"), Qt.ElideMiddle)
         self.title.setObjectName("PageTitle")
         self.subtitle = ElidedLabel(mode=Qt.ElideMiddle)
         self.subtitle.setObjectName("Muted")
@@ -407,16 +408,16 @@ class EditorPage(QWidget):
         titles.addWidget(self.title)
         titles.addWidget(self.subtitle)
         top.addLayout(titles, 1)
-        open_btn = QPushButton("Ouvrir…")
-        open_btn.setToolTip("Ouvrir un autre PDF dans l'éditeur")
+        open_btn = QPushButton(tr("Ouvrir…"))
+        open_btn.setToolTip(tr("Ouvrir un autre PDF dans l'éditeur"))
         open_btn.setIcon(icon("open"))
         open_btn.clicked.connect(self.open_requested.emit)
-        self.save_as_btn = QPushButton("Enregistrer sous…")
+        self.save_as_btn = QPushButton(tr("Enregistrer sous…"))
         self.save_as_btn.setIcon(icon("save_as"))
         self.save_as_btn.clicked.connect(self.save_as)
-        self.save_btn = QPushButton("Enregistrer")
+        self.save_btn = QPushButton(tr("Enregistrer"))
         self.save_btn.setObjectName("Primary")
-        self.save_btn.setToolTip("Enregistrer (Ctrl+S)")
+        self.save_btn.setToolTip(tr("Enregistrer (Ctrl+S)"))
         self.save_btn.setIcon(icon("save", "#FFFFFF"))
         self.save_btn.clicked.connect(self.save)
         for b in (open_btn, self.save_as_btn, self.save_btn):
@@ -434,9 +435,9 @@ class EditorPage(QWidget):
             b = QToolButton()
             b.setObjectName("ToolToggle")
             b.setIcon(tool_icon(key))
-            b.setText(label)
+            b.setText(tr(label))
             b.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-            b.setToolTip(tip)
+            b.setToolTip(tr(tip))
             b.setCheckable(True)
             b.clicked.connect(lambda _=False, k=key: self.set_tool(k))
             self.tool_group.addButton(b)
@@ -445,45 +446,47 @@ class EditorPage(QWidget):
         bar.addWidget(group(*self.tool_buttons.values()))
 
         self.family = QComboBox()
-        self.family.addItems(list(available_families()))
+        for family in available_families():  # familles génériques traduites ; la valeur reste le nom d'origine
+            self.family.addItem(tr(family), family)
         self.family.setMaximumWidth(170)
-        self.family.setToolTip("Police")
+        self.family.setToolTip(tr("Police"))
         self.size = SizeBox()
         self.size.setDecimals(1)
         self.size.setRange(1, 999)
         self.size.setFixedWidth(88)
         self.size.setValue(14)
         self.size.setSuffix(" pt")
-        self.size.setToolTip("Taille du texte")
-        self.bold = self._toggle("bold", "Gras")
-        self.italic = self._toggle("italic", "Italique")
+        self.size.setToolTip(tr("Taille du texte"))
+        self.bold = self._toggle("bold", tr("Gras"))
+        self.italic = self._toggle("italic", tr("Italique"))
         self.color = "#1F2430"
         self.color_btn = QToolButton()
-        self.color_btn.setToolTip("Couleur du texte et des cadres")
+        self.color_btn.setToolTip(tr("Couleur du texte et des cadres"))
         self.color_btn.clicked.connect(self._pick_color)
         self._paint_color_btn()
         self.style_bar = group(self.family, self.size, self.bold, self.italic, self.color_btn)
         bar.addWidget(self.style_bar)
-        self.family.currentTextChanged.connect(lambda v: self._style_changed(family=v))
+        self.family.currentIndexChanged.connect(lambda _: self._style_changed(family=self.family.currentData()))
         self.family.activated.connect(lambda _: self.canvas.setFocus())  # la frappe revient au texte
         self.size.valueChanged.connect(lambda v: self._style_changed(fontsize=v))
         self.bold.toggled.connect(lambda v: self._style_changed(bold=v))
         self.italic.toggled.connect(lambda v: self._style_changed(italic=v))
 
-        self.undo_btn = self._tool_btn("undo", "Annuler (Ctrl+Z)", self.undo)
-        self.redo_btn = self._tool_btn("redo", "Rétablir (Ctrl+Y)", self.redo)
-        self.delete_btn = self._tool_btn("delete", "Supprimer l'élément sélectionné (Suppr)", self.delete_selected)
+        self.undo_btn = self._tool_btn("undo", tr("Annuler (Ctrl+Z)"), self.undo)
+        self.redo_btn = self._tool_btn("redo", tr("Rétablir (Ctrl+Y)"), self.redo)
+        self.delete_btn = self._tool_btn("delete", tr("Supprimer l'élément sélectionné (Suppr)"), self.delete_selected)
         bar.addWidget(group(self.undo_btn, self.redo_btn, self.delete_btn))
 
-        self.prev_btn = self._tool_btn("prev", "Page précédente", lambda: self.go(self.current - 1))
+        self.prev_btn = self._tool_btn("prev", tr("Page précédente"), lambda: self.go(self.current - 1))
         self.page_spin = QSpinBox()
         self.page_spin.setMinimum(1)
         self.page_spin.setFixedWidth(68)
         self.page_spin.valueChanged.connect(lambda v: self.go(v - 1))
         self.page_total = QLabel()
-        self.next_btn = self._tool_btn("next", "Page suivante", lambda: self.go(self.current + 1))
+        self.next_btn = self._tool_btn("next", tr("Page suivante"), lambda: self.go(self.current + 1))
         self.zoom = QComboBox()
-        self.zoom.addItems(ZOOMS)
+        for zoom in ZOOMS:
+            self.zoom.addItem(tr(zoom), zoom)
         self.zoom.currentIndexChanged.connect(lambda _: self.apply_zoom())
         bar.addWidget(group(self.prev_btn, self.page_spin, self.page_total, self.next_btn, self.zoom))
 
@@ -527,13 +530,13 @@ class EditorPage(QWidget):
         big = QLabel()
         big.setPixmap(icon("editor", ACCENT, 56).pixmap(56, 56))
         big.setAlignment(Qt.AlignCenter)
-        msg = QLabel("Ouvrez un PDF, puis cliquez sur un texte pour le modifier.\n"
-                     "Vous pouvez aussi ajouter du texte, des images ou masquer une zone.\n\n"
-                     "Depuis la bibliothèque : clic droit sur un document › « Modifier dans l'éditeur intégré ».")
+        msg = QLabel(tr("Ouvrez un PDF, puis cliquez sur un texte pour le modifier.\nVous pouvez aussi ajouter du "
+                        "texte, des images ou masquer une zone.\n\nDepuis la bibliothèque : clic droit sur un "
+                        "document › « Modifier dans l'éditeur intégré »."))
         msg.setWordWrap(True)
         msg.setAlignment(Qt.AlignCenter)
         msg.setObjectName("Muted")
-        start = QPushButton("Ouvrir un PDF…")
+        start = QPushButton(tr("Ouvrir un PDF…"))
         start.setObjectName("Primary")
         start.clicked.connect(self.open_requested.emit)
         row = QHBoxLayout()
@@ -606,12 +609,13 @@ class EditorPage(QWidget):
         try:
             doc = pymupdf.open(stream=path.read_bytes(), filetype="pdf")
         except Exception as exc:
-            dialogs.warning(self, "Éditeur", f"Impossible d'ouvrir {path.name} : {exc}")
+            dialogs.warning(self, tr("Éditeur"), tr("Impossible d'ouvrir {name} : {exc}", name=path.name, exc=exc))
             return False
         password = None
         if doc.needs_pass:
             while True:
-                password, ok = QInputDialog.getText(self, "Document protégé", f"Mot de passe pour {path.name} :",
+                password, ok = QInputDialog.getText(self, tr("Document protégé"), tr("Mot de passe pour {name} :",
+                                                                                 name=path.name),
                                                     QLineEdit.Password)
                 if not ok:
                     doc.close()
@@ -620,12 +624,12 @@ class EditorPage(QWidget):
                     break
         if not doc.permissions & pymupdf.PDF_PERM_MODIFY:
             doc.close()
-            dialogs.warning(self, "Éditeur", f"{path.name} est protégé contre la modification par son "
-                                             "propriétaire. Utilisez d'abord l'outil « Déverrouiller le PDF ».")
+            dialogs.warning(self, tr("Éditeur"), tr("{name} est protégé contre la modification par son propriétaire. "
+                                                "Utilisez d'abord l'outil « Déverrouiller le PDF ».", name=path.name))
             return False
         if not doc.page_count:
             doc.close()
-            dialogs.warning(self, "Éditeur", f"{path.name} ne contient aucune page.")
+            dialogs.warning(self, tr("Éditeur"), tr("{name} ne contient aucune page.", name=path.name))
             return False
         self._set_document(doc, path, password)
         self.own_copy = False  # « Enregistrer » proposera d'abord une copie, sans toucher à l'original
@@ -670,12 +674,12 @@ class EditorPage(QWidget):
         """Avant de quitter le document : propose d'enregistrer les modifications."""
         if not self.has_changes():
             return True
-        box = QMessageBox(QMessageBox.Question, "Éditeur",
-                          f"Les modifications de {self.path.name} ne sont pas enregistrées.", parent=self)
+        box = QMessageBox(QMessageBox.Question, tr("Éditeur"),
+                          tr("Les modifications de {name} ne sont pas enregistrées.", name=self.path.name), parent=self)
         box.setTextFormat(Qt.PlainText)
-        save = box.addButton("Enregistrer…", QMessageBox.AcceptRole)
-        discard = box.addButton("Ne pas enregistrer", QMessageBox.DestructiveRole)
-        box.addButton("Annuler", QMessageBox.RejectRole)
+        save = box.addButton(tr("Enregistrer…"), QMessageBox.AcceptRole)
+        discard = box.addButton(tr("Ne pas enregistrer"), QMessageBox.DestructiveRole)
+        box.addButton(tr("Annuler"), QMessageBox.RejectRole)
         box.exec()
         if box.clickedButton() is save:
             return self.save()
@@ -725,7 +729,7 @@ class EditorPage(QWidget):
         scene = self.canvas.scene()
         if not isinstance(scene, PageScene):
             return
-        text = self.zoom.currentText()
+        text = self.zoom.currentData()
         vw = max(200, self.canvas.viewport().width() - 4)
         vh = max(200, self.canvas.viewport().height() - 4)
         r = scene.sceneRect()  # page + marge grise : « ajuster » ne crée pas de barre horizontale
@@ -751,7 +755,7 @@ class EditorPage(QWidget):
             target = next((s for s in steps if s > current + 1), steps[-1])
         else:
             target = next((s for s in reversed(steps) if s < current - 1), steps[0])
-        self.zoom.setCurrentText(f"{target} %")
+        self.zoom.setCurrentIndex(self.zoom.findData(f"{target} %"))
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -761,15 +765,15 @@ class EditorPage(QWidget):
     # --- Outils ---
     def set_tool(self, key: str) -> None:
         if key == "image":
-            path, _ = QFileDialog.getOpenFileName(self, "Choisir une image", "",
-                                                  "Images (" + " ".join(f"*{e}" for e in IMAGE_EXT) + ")")
+            path, _ = QFileDialog.getOpenFileName(self, tr("Choisir une image"), "",
+                                                  tr("Images ({patterns})", patterns=" ".join(f"*{e}" for e in IMAGE_EXT)))
             if not path:
                 key = "select"
             else:
                 try:
                     check_image_size(Path(path))
                 except ToolError as exc:
-                    dialogs.warning(self, "Image", str(exc))
+                    dialogs.warning(self, tr("Image"), str(exc))
                     key = "select"
                 else:
                     self.pending_image = Path(path)
@@ -782,19 +786,20 @@ class EditorPage(QWidget):
         self.canvas.setDragMode(QGraphicsView.RubberBandDrag if key == "select" else QGraphicsView.NoDrag)
         self.canvas.viewport().setCursor(Qt.ArrowCursor if key == "select" else Qt.CrossCursor)
         hints = {"select": self._select_hint(),
-                 "text": "Cliquez à l'endroit où écrire le texte.",
-                 "image": f"Cliquez sur la page pour placer « {self.pending_image.name if self.pending_image else ''} ».",
-                 "rect": "Faites glisser sur la page pour dessiner un cadre.",
-                 "mask": "Faites glisser sur la zone à masquer (rectangle blanc)."}
+                 "text": tr("Cliquez à l'endroit où écrire le texte."),
+                 "image": tr("Cliquez sur la page pour placer « {name} ».",
+                             name=self.pending_image.name if self.pending_image else ""),
+                 "rect": tr("Faites glisser sur la page pour dessiner un cadre."),
+                 "mask": tr("Faites glisser sur la zone à masquer (rectangle blanc).")}
         self.hint.setText(hints[key])
 
     def _select_hint(self) -> str:
         scene = self.canvas.scene()
         if isinstance(scene, PageScene) and not scene.lines:
-            return ("Cette page ne contient pas de texte modifiable (page scannée ou image) : masquez la zone, "
-                    "puis ajoutez du texte par-dessus.")
-        return ("Cliquez sur un texte pour le modifier · glissez pour le déplacer · sélectionnez des mots pour changer "
-                "leur style · Échap puis Suppr pour effacer")
+            return tr("Cette page ne contient pas de texte modifiable (page scannée ou image) : masquez la zone, "
+                      "puis ajoutez du texte par-dessus.")
+        return tr("Cliquez sur un texte pour le modifier · glissez pour le déplacer · sélectionnez des mots pour "
+                  "changer leur style · Échap puis Suppr pour effacer")
 
     def open_line(self, line: TextLine) -> TextBox:
         """Remplace une ligne du PDF par un élément modifiable, au même endroit et dans le même style."""
@@ -805,7 +810,8 @@ class EditorPage(QWidget):
         scene.set_removed(scene.removed | {line})
         scene.clearSelection()
         item.setSelected(True)
-        self.hint.setText("Certains caractères de ce texte n'ont pas pu être lus : remplacez les « ? » avant d'enregistrer."
+        self.hint.setText(tr("Certains caractères de ce texte n'ont pas pu être lus : remplacez les « ? » avant "
+                             "d'enregistrer.")
                           if line.incomplete else self._select_hint())
         return item
 
@@ -813,7 +819,7 @@ class EditorPage(QWidget):
         kind, where = request
         scene = self.canvas.scene()
         if kind == "text":
-            item = TextBox((TextRun("Votre texte", self.size.value(), self.family.currentText(), self.color,
+            item = TextBox((TextRun(tr("Votre texte"), self.size.value(), self.family.currentData(), self.color,
                                     self.bold.isChecked(), self.italic.isChecked()),))
             item.setPos(where)
         elif kind == "image":
@@ -821,7 +827,7 @@ class EditorPage(QWidget):
                 return
             item = BoxItem("image", QRectF(where.x(), where.y(), 1, 1), image=self.pending_image)
             if item.pixmap.isNull():
-                dialogs.warning(self, "Image", f"Image illisible : {self.pending_image.name}")
+                dialogs.warning(self, tr("Image"), tr("Image illisible : {name}", name=self.pending_image.name))
                 return
             w = min(160.0, scene.page_rect.width() / 2)
             item.setRect(QRectF(0, 0, w, w * (item.ratio or 1)))
@@ -853,7 +859,8 @@ class EditorPage(QWidget):
         if len(texts) != 1:
             return
         style = texts[0].style_at_cursor()
-        for w, setter in ((self.family, lambda: self.family.setCurrentText(style.family)),
+        family = self.family.findData(style.family)  # police absente de la liste : le choix affiché reste
+        for w, setter in ((self.family, lambda: family >= 0 and self.family.setCurrentIndex(family)),
                           (self.size, lambda: self.size.setValue(style.fontsize)),
                           (self.bold, lambda: self.bold.setChecked(style.bold)),
                           (self.italic, lambda: self.italic.setChecked(style.italic))):
@@ -875,7 +882,7 @@ class EditorPage(QWidget):
             self.commit()
 
     def _pick_color(self) -> None:
-        c = QColorDialog.getColor(QColor(self.color), self, "Couleur")
+        c = QColorDialog.getColor(QColor(self.color), self, tr("Couleur"))
         if c.isValid():
             self.color = c.name()
             self._paint_color_btn()
@@ -972,7 +979,7 @@ class EditorPage(QWidget):
         if not self.doc:
             return False
         suggestion = unique_path(self.path.with_name(f"{self.path.stem}_modifie.pdf"))
-        target, _ = QFileDialog.getSaveFileName(self, "Enregistrer le PDF modifié", str(suggestion), "PDF (*.pdf)")
+        target, _ = QFileDialog.getSaveFileName(self, tr("Enregistrer le PDF modifié"), str(suggestion), tr("PDF (*.pdf)"))
         if not target:
             return False
         target = Path(target)
@@ -988,10 +995,10 @@ class EditorPage(QWidget):
         try:
             apply_edits(self.path, target, self.edits(), self.password)
         except ToolError as exc:
-            dialogs.warning(self, "Enregistrer", str(exc))
+            dialogs.warning(self, tr("Enregistrer"), str(exc))
             return False
         except Exception as exc:
-            dialogs.warning(self, "Enregistrer", f"Échec de l'enregistrement : {exc}")
+            dialogs.warning(self, tr("Enregistrer"), tr("Échec de l'enregistrement : {exc}", exc=exc))
             return False
         page = self.current
         doc = pymupdf.open(stream=target.read_bytes(), filetype="pdf")
@@ -1011,8 +1018,8 @@ class EditorPage(QWidget):
         self.save_btn.setEnabled(has_doc)
         self.save_as_btn.setEnabled(has_doc)
         if not has_doc:
-            self.title.setText("Éditeur")
-            self.subtitle.setText("Modifiez le texte de vos PDF, ajoutez des images ou masquez une zone.")
+            self.title.setText(tr("Éditeur"))
+            self.subtitle.setText(tr("Modifiez le texte de vos PDF, ajoutez des images ou masquez une zone."))
             return
         dirty = self.has_changes()
         self.title.setText(("● " if dirty else "") + self.path.name)

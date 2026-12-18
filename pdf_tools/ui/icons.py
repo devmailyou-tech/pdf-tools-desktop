@@ -8,7 +8,7 @@ from __future__ import annotations
 from functools import lru_cache
 
 from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetrics, QIcon, QPainter, QPixmap
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetrics, QGuiApplication, QIcon, QPainter, QPixmap
 
 from .theme import ACCENT, CATEGORY_COLORS, INK
 
@@ -31,7 +31,10 @@ GLYPHS = {
     "photo_search": ("\ue7c5", "▣"), "unlock": ("\ue785", "🔓"), "eraser": ("\ue75c", "⌫"), "tag": ("\ue8ec", "⌂"),
     "hidden": ("\ued1a", "■"), "sign": ("\uee56", "✍"), "certificate": ("\ueb95", "✪"), "verify": ("\ue9d5", "✓"),
     "scan": ("\ue8fe", "⎙"), "download": ("\ue896", "↓"), "table": ("\ue80a", "▦"),
+    "menu": ("\ue700", "☰"),
 }
+# Flèches inversées quand l'interface se lit de droite à gauche (arabe) : « suivant » pointe vers la gauche.
+MIRRORED = {"prev": "next", "next": "prev"}
 # Outil -> icône, ou court texte pour les formats (plus parlant qu'un dessin), avec sa couleur éventuelle.
 _WORD, _EXCEL, _POWERPOINT = ("W", "#2B579A"), ("X", "#217346"), ("P", "#C43E1C")
 TOOL_LABELS = {
@@ -73,6 +76,8 @@ def _draw(name: str, color: str, size: int) -> QPixmap:
         p.setBrush(QColor(color))
         p.drawRoundedRect(area.adjusted(size * .2, size * .2, -size * .2, -size * .2), 2, 2)
     else:
+        if QGuiApplication.layoutDirection() == Qt.RightToLeft:
+            name = MIRRORED.get(name, name)
         glyph, fallback = GLYPHS[name]
         family = _icon_font()
         if family and not QFontMetrics(QFont(family)).inFont(glyph):

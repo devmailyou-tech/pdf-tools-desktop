@@ -17,6 +17,7 @@ from ..pages import parse_pages
 from ..pdfio import COPY, open_pdf, render_page, save_pdf
 from ..tool import CONVERT, HTML_EXT, IMAGE_EXT, Param, ToolError, tool, unique_path
 from .organize import PAGES_HELP
+from ...i18n import tr
 
 PAPER = {"A4": pymupdf.paper_size("a4"), "Lettre US": pymupdf.paper_size("letter"),
          "A3": pymupdf.paper_size("a3"), "A5": pymupdf.paper_size("a5")}
@@ -36,7 +37,7 @@ def pdf_to_images(ctx, inputs, fmt, dpi, quality, pages):
     with open_pdf(src, need=COPY) as doc:
         targets = parse_pages(pages, doc.page_count)
         for i, p in enumerate(targets):
-            ctx.step(i, len(targets), f"Page {p + 1}")
+            ctx.step(i, len(targets), tr("Page {v}", v=p + 1))
             pix = render_page(doc[p], dpi, alpha=False)
             target = folder / f"{src.stem}_page{p + 1:03d}.{fmt.lower()}"
             if fmt == "JPG":
@@ -61,7 +62,7 @@ def pdf_to_images(ctx, inputs, fmt, dpi, quality, pages):
 def images_to_pdf(ctx, inputs, page_size, orientation, margin, output_name):
     out = pymupdf.open()
     for i, img_path in enumerate(inputs):
-        ctx.step(i, len(inputs), f"Ajout de {img_path.name}")
+        ctx.step(i, len(inputs), tr("Ajout de {name}", name=img_path.name))
         for image in load_images(img_path, all_frames=True):
             iw, ih = image.width * 72 / image.dpi, image.height * 72 / image.dpi
             if page_size == "Taille de l'image":
@@ -90,10 +91,10 @@ def pdf_to_word(ctx, inputs, pages):
         targets = parse_pages(pages, doc.page_count)
         sideways = [str(p + 1) for p in targets if _is_sideways(doc[p])]
     if sideways:
-        ctx.warn(f"Page(s) {', '.join(sideways)} : le texte couché ou à l'envers n'est pas repris dans Word. "
-                 "Redressez ces pages avec « Faire pivoter des pages » puis recommencez.")
+        ctx.warn(tr("Page(s) {join} : le texte couché ou à l'envers n'est pas repris dans Word. Redressez ces pages "
+                    "avec « Faire pivoter des pages » puis recommencez.", join=', '.join(sideways)))
     target = ctx.output_path(src, "", ".docx")
-    ctx.progress(0.05, "Analyse de la mise en page…")
+    ctx.progress(0.05, tr("Analyse de la mise en page…"))
     import logging
 
     logging.getLogger().setLevel(max(logging.getLogger().level, logging.WARNING))  # pdf2docx est très bavard
@@ -101,7 +102,7 @@ def pdf_to_word(ctx, inputs, pages):
     try:
         cv.convert(str(target), pages=targets)
     except Exception as exc:
-        raise ToolError(f"Conversion Word impossible : {exc}") from exc
+        raise ToolError(tr("Conversion Word impossible : {exc}", exc=exc)) from exc
     finally:
         cv.close()
     return [target]
@@ -229,9 +230,9 @@ def pdf_to_excel(ctx, inputs, pages):
     with open_pdf(src, need=COPY) as doc:
         targets = parse_pages(pages, doc.page_count)
         for i, p in enumerate(targets):
-            ctx.step(i, len(targets), f"Analyse de la page {p + 1}")
+            ctx.step(i, len(targets), tr("Analyse de la page {v}", v=p + 1))
             for t_index, table in enumerate(_page_tables(doc[p]), 1):
-                sheets.append((f"Page {p + 1} - T{t_index}", table))
+                sheets.append((tr("Page {page} - T{table}", page=p + 1, table=t_index), table))
         if not sheets:
             for p in targets:
                 lines = [[line] for line in doc[p].get_text().splitlines() if line.strip()]
@@ -264,7 +265,7 @@ def pdf_to_powerpoint(ctx, inputs, dpi, pages):
         prs.slide_height = Emu(int(first.height * scale * emu_per_pt))
         blank = prs.slide_layouts[6]
         for i, p in enumerate(targets):
-            ctx.step(i, len(targets), f"Diapositive {i + 1}")
+            ctx.step(i, len(targets), tr("Diapositive {v}", v=i + 1))
             img = Path(tmp) / f"p{p}.png"
             render_page(doc[p], dpi, alpha=False).save(str(img))
             slide = prs.slides.add_slide(blank)
@@ -293,9 +294,9 @@ def pdf_to_txt(ctx, inputs, pages, layout):
     with open_pdf(src, need=COPY) as doc:
         targets = parse_pages(pages, doc.page_count)
         for i, p in enumerate(targets):
-            ctx.step(i, len(targets), f"Page {p + 1}")
+            ctx.step(i, len(targets), tr("Page {v}", v=p + 1))
             text = doc[p].get_text("text", sort=True) if layout else doc[p].get_text()
-            chunks.append(f"===== Page {p + 1} =====\n{text}")
+            chunks.append("===== " + tr("Page {page}", page=p + 1) + f" =====\n{text}")
     target = ctx.output_path(src, "", ".txt")
     target.write_text("\n".join(chunks), encoding="utf-8")
     return [target]
@@ -321,8 +322,8 @@ def office_to_pdf_file(src: Path, output_dir: Path, timeout: int = 180) -> Path:
         app = windows.office_app_for(src.suffix)
         if not app:
             raise ToolError(
-                "LibreOffice ou Microsoft Office est nécessaire pour convertir les fichiers Office en PDF hors ligne. "
-                "Installez LibreOffice gratuitement depuis libreoffice.org puis relancez l'opération."
+                tr("LibreOffice ou Microsoft Office est nécessaire pour convertir les fichiers Office en PDF hors "
+                   "ligne. Installez LibreOffice gratuitement depuis libreoffice.org puis relancez l'opération.")
             )
         with tempfile.TemporaryDirectory() as tmp:
             produced = Path(tmp) / "sortie.pdf"
@@ -348,10 +349,11 @@ def office_to_pdf_file(src: Path, output_dir: Path, timeout: int = 180) -> Path:
                                   timeout=timeout, check=False,
                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except subprocess.TimeoutExpired:
-            raise ToolError(f"La conversion de {src.name} a dépassé {timeout} s.") from None
+            raise ToolError(tr("La conversion de {name} a dépassé {timeout} s.", name=src.name, timeout=timeout)) from None
         produced = Path(tmp) / f"{src.stem}.pdf"
         if not produced.exists():
-            raise ToolError(f"Échec de conversion de {src.name} : {proc.stderr.strip() or proc.stdout.strip()}")
+            raise ToolError(tr("Échec de conversion de {name} : {v}",
+                               name=src.name, v=proc.stderr.strip() or proc.stdout.strip()))
         target = unique_path(output_dir / f"{src.stem}.pdf")
         shutil.move(str(produced), target)
         return target
@@ -383,7 +385,7 @@ def _office_tool(tool_id, name, exts, label):
           accepts=exts,
           missing=lambda: None if find_soffice() or windows.office_app_for(exts[0]) else "LibreOffice ou Microsoft Office")
     def convert(ctx, inputs):
-        ctx.progress(0.1, f"Conversion de {inputs[0].name}…")
+        ctx.progress(0.1, tr("Conversion de {name}…", name=inputs[0].name))
         return [office_to_pdf_file(inputs[0], ctx.output_dir)]
     return convert
 
@@ -419,15 +421,15 @@ def html_to_pdf(ctx, inputs, paper, landscape, margin):
     try:
         while more:
             n += 1
-            ctx.step(n, n + 10, f"Mise en page {n}")
+            ctx.step(n, n + 10, tr("Mise en page {n}", n=n))
             device = writer.begin_page(mediabox)
             more, filled = story.place(where)
             story.draw(device)
             writer.end_page()
             blank = blank + 1 if pymupdf.Rect(filled).is_empty else 0
             if blank > 5:  # un élément plus grand que la page ne sera jamais placé
-                raise ToolError("Un élément de cette page HTML est trop grand pour le format choisi : "
-                                "réduisez les marges ou prenez un format plus grand.")
+                raise ToolError(tr("Un élément de cette page HTML est trop grand pour le format choisi : réduisez "
+                                   "les marges ou prenez un format plus grand."))
     except ToolError:
         writer.close()
         target.unlink(missing_ok=True)

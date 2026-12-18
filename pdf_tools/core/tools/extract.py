@@ -20,6 +20,7 @@ from ..textdraw import is_rtl
 from ..tool import EXTRACT, Param, ToolError, tool
 from .convert import extract_tables, write_xlsx
 from .organize import PAGES_HELP
+from ...i18n import tr
 
 OCR_LANGS = {"Français": "fra", "Anglais": "eng", "Français + Anglais": "fra+eng",
              "Arabe": "ara", "Français + Arabe": "fra+ara", "Espagnol": "spa", "Allemand": "deu"}
@@ -50,12 +51,13 @@ def tessdata_dir() -> str | None:
 def _require_tesseract(lang: str) -> str:
     tessdata = tessdata_dir()
     if not tessdata:
-        raise ToolError("L'OCR nécessite Tesseract (gratuit, hors ligne). Installez-le puis relancez : "
-                        "Windows : github.com/UB-Mannheim/tesseract ; macOS : brew install tesseract ; "
-                        "Linux : apt install tesseract-ocr tesseract-ocr-fra.")
+        raise ToolError(tr("L'OCR nécessite Tesseract (gratuit, hors ligne). Installez-le puis relancez : Windows : "
+                           "github.com/UB-Mannheim/tesseract ; macOS : brew install tesseract ; Linux : apt install "
+                           "tesseract-ocr tesseract-ocr-fra."))
     missing = [code for code in lang.split("+") if not (Path(tessdata) / f"{code}.traineddata").exists()]
     if missing:
-        raise ToolError(f"Langue(s) OCR non installée(s) : {', '.join(missing)} (dossier {tessdata}).")
+        raise ToolError(tr("Langue(s) OCR non installée(s) : {join} (dossier {tessdata}).",
+                           join=', '.join(missing), tessdata=tessdata))
     return tessdata
 
 
@@ -80,7 +82,7 @@ def ocr(ctx, inputs, language, dpi, skip_text_pages, pages):
     with open_pdf(src) as doc:
         targets = set(parse_pages(pages, doc.page_count))
         for i in range(doc.page_count):
-            ctx.step(i, doc.page_count, f"OCR page {i + 1}/{doc.page_count}")
+            ctx.step(i, doc.page_count, tr("OCR page {v}/{page_count}", v=i + 1, page_count=doc.page_count))
             page = doc[i]
             if i not in targets or (skip_text_pages and page.get_text().strip()):
                 out.insert_pdf(doc, from_page=i, to_page=i)
@@ -105,14 +107,15 @@ def _windows_language(language: str) -> str:
     français (même alphabet), mais « Français + Arabe » est hors de sa portée."""
     codes = [_WINDOWS_LANGS[c] for c in OCR_LANGS[language].split("+")]
     if "ar" in codes and len(codes) > 1:
-        raise ToolError("La reconnaissance de texte de Windows ne mélange pas français et arabe. Choisissez la langue "
-                        "principale du document, ou installez Tesseract (github.com/UB-Mannheim/tesseract).")
+        raise ToolError(tr("La reconnaissance de texte de Windows ne mélange pas français et arabe. Choisissez la "
+                           "langue principale du document, ou installez Tesseract (github.com/UB-Mannheim/tesseract)."))
     for code in codes:
         tag = next((t for t in windows.ocr_languages() if t.lower().split("-")[0] == code), None)
         if tag:
             return tag
-    raise ToolError(f"La langue « {language} » n'est pas installée dans Windows. Ajoutez-la dans Paramètres > Heure et "
-                    "langue > Langue (option « Reconnaissance optique de caractères »), ou installez Tesseract.")
+    raise ToolError(tr("La langue « {language} » n'est pas installée dans Windows. Ajoutez-la dans Paramètres > "
+                       "Heure et langue > Langue (option « Reconnaissance optique de caractères »), ou installez "
+                       "Tesseract.", language=language))
 
 
 def _windows_ocr(ctx, src: Path, language: str, dpi: int, skip_text_pages: bool, pages: str) -> list[Path]:
@@ -123,7 +126,7 @@ def _windows_ocr(ctx, src: Path, language: str, dpi: int, skip_text_pages: bool,
                    if not (skip_text_pages and doc[i].get_text().strip())]
         found: dict[int, tuple[float, list[dict]]] = {}
         for k, i in enumerate(targets):
-            ctx.step(k, len(targets), f"OCR page {i + 1}/{doc.page_count}")
+            ctx.step(k, len(targets), tr("OCR page {v}/{page_count}", v=i + 1, page_count=doc.page_count))
             page = doc[i]
             limit = (windows.OCR_MAX_SIDE - 10) * 72 / max(page.rect.width, page.rect.height)
             used = max(1, int(min(safe_dpi(page, dpi), limit)))
@@ -136,7 +139,7 @@ def _windows_ocr(ctx, src: Path, language: str, dpi: int, skip_text_pages: bool,
         if found:
             _write_hidden_words(doc, found)
         else:
-            ctx.warn("Aucun texte reconnu : pages déjà consultables, vides ou illisibles.")
+            ctx.warn(tr("Aucun texte reconnu : pages déjà consultables, vides ou illisibles."))
         return [save_pdf(doc, ctx.output_path(src, "ocr"))]
 
 
@@ -176,7 +179,7 @@ def extract_images(ctx, inputs, min_size, pages):
         folder = ctx.output_subdir(src, "images_extraites")
         targets = parse_pages(pages, doc.page_count)
         for i, p in enumerate(targets):
-            ctx.step(i, len(targets), f"Page {p + 1}")
+            ctx.step(i, len(targets), tr("Page {v}", v=p + 1))
             for img in doc[p].get_images(full=True):
                 xref = img[0]
                 if xref in seen:
@@ -185,7 +188,7 @@ def extract_images(ctx, inputs, min_size, pages):
                 try:
                     info = doc.extract_image(xref)
                 except Exception:
-                    ctx.warn(f"Image {xref} (page {p + 1}) illisible : ignorée.")
+                    ctx.warn(tr("Image {xref} (page {v}) illisible : ignorée.", xref=xref, v=p + 1))
                     continue
                 if not info or min(info["width"], info["height"]) < min_size:
                     continue
@@ -201,7 +204,7 @@ def extract_images(ctx, inputs, min_size, pages):
                             mask = pymupdf.Pixmap(mask, pix.width, pix.height, None)
                         pix = pymupdf.Pixmap(pix, mask)
                     except Exception:
-                        ctx.warn(f"Transparence de l'image {xref} (page {p + 1}) non récupérée.")
+                        ctx.warn(tr("Transparence de l'image {xref} (page {v}) non récupérée.", xref=xref, v=p + 1))
                     target = folder / f"page{p + 1:03d}_img{xref}.png"
                     pix.save(str(target))
                 else:
@@ -210,7 +213,7 @@ def extract_images(ctx, inputs, min_size, pages):
                 outputs.append(target)
     if not outputs:
         shutil.rmtree(folder, ignore_errors=True)
-        raise ToolError("Aucune image trouvée dans les pages sélectionnées.")
+        raise ToolError(tr("Aucune image trouvée dans les pages sélectionnées."))
     return outputs
 
 
@@ -223,13 +226,13 @@ def extract_images(ctx, inputs, min_size, pages):
 def extract_tables_tool(ctx, inputs, fmt, pages):
     src = inputs[0]
     with open_pdf(src, need=COPY) as doc:
-        ctx.progress(0.2, "Détection des tableaux…")
+        ctx.progress(0.2, tr("Détection des tableaux…"))
         tables = extract_tables(doc, parse_pages(pages, doc.page_count))
     if not tables:
-        raise ToolError("Aucun tableau détecté. Pour un document scanné, lancez d'abord l'OCR.")
+        raise ToolError(tr("Aucun tableau détecté. Pour un document scanné, lancez d'abord l'OCR."))
     if fmt.startswith("Excel"):
         target = ctx.output_path(src, "tableaux", ".xlsx")
-        write_xlsx(target, [(f"Page {p} - T{i}", rows) for i, (p, rows) in enumerate(tables, 1)])
+        write_xlsx(target, [(tr("Page {page} - T{table}", page=p, table=i), rows) for i, (p, rows) in enumerate(tables, 1)])
         return [target]
     folder = ctx.output_subdir(src, "tableaux")
     outputs = []
@@ -285,20 +288,20 @@ def _hit_text(lines: list[list[dict]], rect: pymupdf.Rect) -> tuple[str, str, st
           Param("whole_word", "Mot entier", "bool", False),
       ])
 def search_pdf(ctx, inputs, query, case_sensitive, whole_word):
-    lines = [f"Recherche : « {query} »  —  {datetime.now():%d/%m/%Y %H:%M}", ""]
+    lines = [tr("Recherche : « {query} »", query=query) + f"  —  {datetime.now():%d/%m/%Y %H:%M}", ""]
     total = 0
     for i, path in enumerate(inputs):
-        ctx.step(i, len(inputs), f"Recherche dans {path.name}")
+        ctx.step(i, len(inputs), tr("Recherche dans {name}", name=path.name))
         with open_pdf(path, need=None) as doc:
             hits = search_document(doc, query, case_sensitive=case_sensitive, whole_word=whole_word)
         total += len(hits)
-        lines.append(f"■ {path.name} : {len(hits)} occurrence(s)")
-        lines += [f"    p.{h['page']:>4} │ {h['context']}" for h in hits]
+        lines.append(tr("■ {name} : {n} occurrence(s)", name=path.name, n=len(hits)))
+        lines += [f"    {tr('p.')}{h['page']:>4} │ {h['context']}" for h in hits]
         lines.append("")
-    lines.insert(1, f"Total : {total} occurrence(s) dans {len(inputs)} fichier(s)")
+    lines.insert(1, tr("Total : {total} occurrence(s) dans {n} fichier(s)", total=total, n=len(inputs)))
     target = ctx.output_path(inputs[0] if len(inputs) == 1 else Path("recherche"), "recherche", ".txt")
     target.write_text("\n".join(lines), encoding="utf-8")
-    ctx.progress(1.0, f"{total} occurrence(s)")
+    ctx.progress(1.0, tr("{total} occurrence(s)", total=total))
     return [target]
 
 

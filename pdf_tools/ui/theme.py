@@ -36,6 +36,9 @@ QMainWindow, QDialog {{ background: {BG}; }}
 #Sidebar QListWidget::item {{ padding: 10px 12px; border-radius: 9px; margin: 2px 12px; }}
 #Sidebar QListWidget::item:hover:!selected {{ background: #1F2635; color: white; }}
 #Sidebar QListWidget::item:selected {{ background: #2B3347; color: white; }}
+#SidebarToggle {{ border-radius: 8px; padding: 6px; }}
+#SidebarToggle:hover {{ background: #1F2635; }}
+#SidebarToggle:pressed {{ background: #2B3347; }}
 #Sidebar #SidebarFooter {{ color: #80899C; font-size: 8pt; padding: 8px 18px; }}
 
 /* --- Titres et textes --- */

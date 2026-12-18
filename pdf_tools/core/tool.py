@@ -9,6 +9,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable
+from ..i18n import tr
 
 # Catégories (ordre d'affichage)
 ORGANIZE = "Organiser"
@@ -32,7 +33,7 @@ class ToolError(Exception):
 
 class Cancelled(ToolError):
     def __init__(self) -> None:
-        super().__init__("Opération annulée.")
+        super().__init__(tr("Opération annulée."))
 
 
 @dataclass
@@ -125,29 +126,31 @@ class Tool:
 
     def validate(self, inputs: list[Path], params: dict[str, Any]) -> dict[str, Any]:
         if len(inputs) < self.min_inputs:
-            raise ToolError(f"« {self.name} » nécessite au moins {self.min_inputs} fichier(s).")
+            raise ToolError(tr("« {name} » nécessite au moins {min_inputs} fichier(s).",
+                               name=self.name, min_inputs=self.min_inputs))
         for path in inputs:
             if not Path(path).exists():
-                raise ToolError(f"Fichier introuvable : {path}")
+                raise ToolError(tr("Fichier introuvable : {path}", path=path))
             if Path(path).suffix.lower() not in self.accepts:
-                raise ToolError(f"Format non pris en charge par « {self.name} » : {Path(path).name}")
+                raise ToolError(tr("Format non pris en charge par « {name} » : {name2}",
+                                   name=self.name, name2=Path(path).name))
         values = self.defaults()
         values.update({k: v for k, v in params.items() if k in values})
         for p in self.params:
             v = values.get(p.name)
             if p.required and (v is None or v == ""):
-                raise ToolError(f"Le champ « {p.label} » est obligatoire.")
+                raise ToolError(tr("Le champ « {label} » est obligatoire.", label=p.label))
             if p.kind in ("int", "float") and v is not None:
                 v = int(v) if p.kind == "int" else float(v)
                 if p.minimum is not None and v < p.minimum:
-                    raise ToolError(f"« {p.label} » doit être ≥ {p.minimum}.")
+                    raise ToolError(tr("« {label} » doit être ≥ {minimum}.", label=p.label, minimum=p.minimum))
                 if p.maximum is not None and v > p.maximum:
-                    raise ToolError(f"« {p.label} » doit être ≤ {p.maximum}.")
+                    raise ToolError(tr("« {label} » doit être ≤ {maximum}.", label=p.label, maximum=p.maximum))
                 values[p.name] = v
             if p.kind == "choice" and p.choices and v not in p.choices:
-                raise ToolError(f"Valeur invalide pour « {p.label} » : {v}")
+                raise ToolError(tr("Valeur invalide pour « {label} » : {v}", label=p.label, v=v))
             if p.kind == "file" and v and not Path(v).exists():
-                raise ToolError(f"Fichier introuvable pour « {p.label} » : {v}")
+                raise ToolError(tr("Fichier introuvable pour « {label} » : {v}", label=p.label, v=v))
         return values
 
     def run(self, inputs: Iterable[Path | str], output_dir: Path | str,
@@ -187,10 +190,10 @@ class Tool:
                 failures.append(f"{path.name} : {exc}")
         if failures:
             if not outputs:
-                raise ToolError("Aucun fichier n'a pu être traité :\n" + "\n".join(failures))
-            ctx.warnings.extend(f"Ignoré — {f}" for f in failures)
+                raise ToolError(tr("Aucun fichier n'a pu être traité :\n") + "\n".join(failures))
+            ctx.warnings.extend(tr("Ignoré — {failure}", failure=f) for f in failures)
         # Sans échec, le dernier message de l'outil (ex. « 970 Ko → 97 Ko ») reste affiché.
-        ctx.progress(1.0, f"Terminé avec {len(failures)} fichier(s) ignoré(s)" if failures else "")
+        ctx.progress(1.0, tr("Terminé avec {n} fichier(s) ignoré(s)", n=len(failures)) if failures else "")
         return outputs
 
     def _call(self, ctx: ToolContext, inputs: list[Path], values: dict[str, Any]) -> list[Path]:
@@ -200,12 +203,13 @@ class Tool:
         except ToolError:
             raise
         except MemoryError:
-            raise ToolError("Mémoire insuffisante pour traiter ce document "
-                            "(essayez une résolution plus faible ou moins de pages).") from None
+            raise ToolError(tr("Mémoire insuffisante pour traiter ce document (essayez une résolution plus faible ou "
+                               "moins de pages).")) from None
         except Exception as exc:
             names = ", ".join(p.name for p in inputs[:3])
-            raise ToolError(f"Le traitement de {names} a échoué : le fichier semble endommagé ou utilise "
-                            f"une fonctionnalité non prise en charge. Détail : {type(exc).__name__}: {exc}") from exc
+            raise ToolError(tr("Le traitement de {names} a échoué : le fichier semble endommagé ou utilise une "
+                               "fonctionnalité non prise en charge. Détail : {name}: {exc}",
+                               names=names, name=type(exc).__name__, exc=exc)) from exc
 
 
 class ToolRegistry:
@@ -223,7 +227,7 @@ class ToolRegistry:
         try:
             return self._tools[tool_id]
         except KeyError:
-            raise ToolError(f"Outil inconnu : {tool_id}") from None
+            raise ToolError(tr("Outil inconnu : {tool_id}", tool_id=tool_id)) from None
 
     def all(self) -> list[Tool]:
         _ensure_loaded()

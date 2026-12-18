@@ -3,12 +3,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, QUrl
-from PySide6.QtGui import QAction, QColor, QDesktopServices, QKeySequence
+from PySide6.QtCore import QSize, Qt, QUrl, Signal
+from PySide6.QtGui import QAction, QActionGroup, QColor, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (
     QFileDialog, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QListWidget, QListWidgetItem, QMainWindow,
     QMessageBox,
-    QProgressDialog, QPushButton, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QProgressDialog, QPushButton, QStackedWidget, QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget,
 )
 
 from .. import APP_NAME, __version__
@@ -17,7 +17,7 @@ from . import dialogs
 from ..core import registry
 from ..services.library import Library
 from .editor import EditorPage
-from .external_editor import choose_editor, set_builtin_handler
+from .external_editor import choose_editor, clear_builtin_handler, set_builtin_handler
 from .icons import icon
 from .library_page import LibraryPage
 from .responsive import ElidedLabel
@@ -25,6 +25,7 @@ from .tool_dialog import ToolDialog
 from .tools_page import ToolsPage
 from .viewer import ViewerPage
 from .workers import FunctionWorker
+from ..i18n import LANGUAGES, language, save_language, tr
 
 NAV = [("library", "Bibliothèque", "library"), ("recent", "Récents", "recent"),
        ("favorites", "Favoris", "favorite"), ("viewer", "Lecteur", "viewer"), ("editor", "Éditeur", "editor"),
@@ -33,6 +34,10 @@ NAV = [("library", "Bibliothèque", "library"), ("recent", "Récents", "recent")
 
 COLLAPSE_WIDTH = 1040              # en dessous, la barre latérale se réduit aux icônes
 SIDEBAR_WIDTH, SIDEBAR_COLLAPSED = 224, 72
+SIDEBAR_SETTING = "sidebar_collapsed"   # choix de l'utilisateur (bouton ☰) pour une fenêtre assez large
+STATUSES = {"ok": "✓ Réussi", "erreur": "✗ Erreur", "annulé": "⚠ Annulé", "avertissement": "✓ Réussi (avertissements)"}
+
+_windows: list = []  # fenêtres recréées au changement de langue : gardées en vie ici
 
 
 class HistoryPage(QWidget):
@@ -42,19 +47,19 @@ class HistoryPage(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 20, 24, 20)
         head = QHBoxLayout()
-        title = ElidedLabel("Historique des opérations")
+        title = ElidedLabel(tr("Historique des opérations"))
         title.setObjectName("PageTitle")
-        self.clear_btn = clear = QPushButton("Effacer l'historique")
+        self.clear_btn = clear = QPushButton(tr("Effacer l'historique"))
         clear.clicked.connect(self._clear)
-        self.empty = QLabel("<b>Aucune opération pour l'instant</b><br>Chaque outil lancé apparaîtra ici, avec ses "
-                            "fichiers et sa durée. Un double-clic ouvrira le dossier du résultat.")
+        self.empty = QLabel(tr("<b>Aucune opération pour l'instant</b><br>Chaque outil lancé apparaîtra ici, avec "
+                               "ses fichiers et sa durée. Un double-clic ouvrira le dossier du résultat."))
         self.empty.setObjectName("EmptyState")
         self.empty.setAlignment(Qt.AlignCenter)
         self.empty.setWordWrap(True)
         head.addWidget(title, 1)
         head.addWidget(clear)
         self.table = QTableWidget(0, 6)
-        self.table.setHorizontalHeaderLabels(["Date", "Outil", "Statut", "Entrées", "Résultats", "Durée"])
+        self.table.setHorizontalHeaderLabels([tr(h) for h in ("Date", "Outil", "Statut", "Entrées", "Résultats", "Durée")])
         self.table.verticalHeader().hide()
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
@@ -81,12 +86,11 @@ class HistoryPage(QWidget):
         self.empty.setVisible(not ops)
         self.clear_btn.setEnabled(bool(ops))
         for r, op in enumerate(ops):
-            status = {"ok": "✓ Réussi", "erreur": "✗ Erreur", "annulé": "⚠ Annulé",
-                      "avertissement": "✓ Réussi (avertissements)"}.get(op["status"], op["status"])
-            values = [op["created_at"], op["tool_name"], status,
+            status = tr(STATUSES.get(op["status"], op["status"]))
+            values = [op["created_at"], tr(op["tool_name"]), status,
                       ", ".join(Path(p).name for p in op["inputs"]),
                       ", ".join(Path(p).name for p in op["outputs"]) or op["message"],
-                      f"{op['duration_ms'] / 1000:.1f} s"]
+                      tr("{seconds} s", seconds=f"{op['duration_ms'] / 1000:.1f}")]
             for c, v in enumerate(values):
                 item = QTableWidgetItem(v)
                 if c == 2:
@@ -102,12 +106,14 @@ class HistoryPage(QWidget):
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(path).parent)))
 
     def _clear(self) -> None:
-        if dialogs.question(self, "Historique", "Effacer tout l'historique ?"):
+        if dialogs.question(self, tr("Historique"), tr("Effacer tout l'historique ?")):
             self.library.repo.clear_operations()
             self.refresh()
 
 
 class MainWindow(QMainWindow):
+    language_changed = Signal(str)   # la fenêtre a été remplacée par une nouvelle, dans cette langue
+
     def __init__(self, library: Library) -> None:
         super().__init__()
         self.library = library
@@ -123,10 +129,17 @@ class MainWindow(QMainWindow):
         self.sidebar = sidebar
         sl = QVBoxLayout(sidebar)
         sl.setContentsMargins(0, 0, 0, 12)
-        brand = QHBoxLayout()
-        brand.setContentsMargins(17, 20, 16, 18)
-        brand.setSpacing(10)
-        logo = QLabel("PDF")
+        self.brand = brand = QHBoxLayout()
+        brand.setSpacing(8)
+        self.menu_btn = QToolButton()
+        self.menu_btn.setObjectName("SidebarToggle")
+        self.menu_btn.setIcon(icon("menu", "#AEB4C2", 18))
+        self.menu_btn.setIconSize(QSize(18, 18))
+        self.menu_btn.setCursor(Qt.PointingHandCursor)
+        self.menu_btn.setToolTip(tr("Réduire ou déplier le menu (Ctrl+B)"))
+        self.menu_btn.setAccessibleName(tr("Réduire ou déplier le menu"))
+        self.menu_btn.clicked.connect(self.toggle_sidebar)
+        self.logo = logo = QLabel("PDF")
         logo.setObjectName("Logo")
         logo.setAlignment(Qt.AlignCenter)
         logo.setFixedSize(38, 38)
@@ -140,14 +153,15 @@ class MainWindow(QMainWindow):
         subtitle.setObjectName("AppSubtitle")
         names.addWidget(app_title)
         names.addWidget(subtitle)
+        brand.addWidget(self.menu_btn)
         brand.addWidget(logo)
         brand.addWidget(self.brand_names)
         brand.addStretch()
-        open_btn = QPushButton("Ouvrir un PDF")
+        open_btn = QPushButton(tr("Ouvrir un PDF"))
         open_btn.setIcon(icon("add", "#FFFFFF", 16))
         open_btn.setObjectName("SidebarAction")
         open_btn.setCursor(Qt.PointingHandCursor)
-        open_btn.setToolTip("Ouvrir un PDF (Ctrl+O)")
+        open_btn.setToolTip(tr("Ouvrir un PDF (Ctrl+O)"))
         open_btn.clicked.connect(self.open_file)
         self.open_btn = open_btn
         self.nav = QListWidget()
@@ -155,8 +169,8 @@ class MainWindow(QMainWindow):
         self.nav.setIconSize(QSize(18, 18))
         self.nav.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         for _, label, icon_name in NAV:
-            self.nav.addItem(QListWidgetItem(icon(icon_name, "#AEB4C2", selected="#FFFFFF"), label))
-        footer = QLabel("100 % hors ligne · vos fichiers\nne quittent jamais votre ordinateur")
+            self.nav.addItem(QListWidgetItem(icon(icon_name, "#AEB4C2", selected="#FFFFFF"), tr(label)))
+        footer = QLabel(tr("100 % hors ligne · vos fichiers\nne quittent jamais votre ordinateur"))
         footer.setObjectName("SidebarFooter")
         self.footer = footer
         sl.addLayout(brand)
@@ -201,28 +215,88 @@ class MainWindow(QMainWindow):
         set_builtin_handler(self.edit_in_editor)
         self._reopen_in_viewer: str | None = None
 
+        self._sidebar_pref = bool(library.repo.get_setting(SIDEBAR_SETTING, False))
+        self._narrow: bool | None = None   # fenêtre étroite : menu replié d'office
+        self._peek = False                 # menu déplié à la main dans une fenêtre étroite
         self._build_menus()
-        self.statusBar().showMessage(f"{library.repo.count()} document(s) dans la bibliothèque")
+        self._apply_sidebar()
+        self.statusBar().showMessage(tr("{count} document(s) dans la bibliothèque", count=library.repo.count()))
         self.nav.setCurrentRow(0)
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        self._collapse_sidebar(self.width() < COLLAPSE_WIDTH)
+        narrow = self.width() < COLLAPSE_WIDTH
+        if narrow != self._narrow:  # au passage du seuil seulement
+            self._narrow, self._peek = narrow, False
+            self._apply_sidebar()
 
-    def _collapse_sidebar(self, collapsed: bool) -> None:
+    # --- Barre latérale ---
+    def sidebar_collapsed(self) -> bool:
+        return not self._peek if self._narrow else self._sidebar_pref
+
+    def toggle_sidebar(self) -> None:
+        """Bouton ☰ : replie ou déplie le menu. Le choix est mémorisé pour les fenêtres assez larges ;
+        dans une fenêtre étroite, le menu se déplie le temps d'y choisir une page."""
+        if self._narrow:
+            self._peek = not self._peek
+        else:
+            self._sidebar_pref = not self._sidebar_pref
+            self.library.repo.set_setting(SIDEBAR_SETTING, self._sidebar_pref)
+        self._apply_sidebar()
+
+    def _apply_sidebar(self) -> None:
+        collapsed = self.sidebar_collapsed()
         self.sidebar.setFixedWidth(SIDEBAR_COLLAPSED if collapsed else SIDEBAR_WIDTH)
+        self.brand.setContentsMargins(*((20, 20, 0, 18) if collapsed else (12, 20, 12, 18)))
+        self.logo.setVisible(not collapsed)
         self.brand_names.setVisible(not collapsed)
         self.footer.setVisible(not collapsed)
-        self.open_btn.setText("" if collapsed else "Ouvrir un PDF")
+        self.open_btn.setText("" if collapsed else tr("Ouvrir un PDF"))
         for row, (_, label, _icon) in enumerate(NAV):
             item = self.nav.item(row)
-            item.setText("" if collapsed else label)
-            item.setToolTip(label if collapsed else "")
-            item.setData(Qt.AccessibleTextRole, label)
+            item.setText("" if collapsed else tr(label))
+            item.setToolTip(tr(label) if collapsed else "")
+            item.setData(Qt.AccessibleTextRole, tr(label))
+        self.collapse_action.blockSignals(True)
+        self.collapse_action.setChecked(collapsed)
+        self.collapse_action.blockSignals(False)
+
+    # --- Langue ---
+    def change_language(self, code: str) -> None:
+        """Applique une autre langue : la fenêtre est reconstruite, les documents ouverts y sont rouverts."""
+        if code == language():
+            return
+        if not self.editor_page.confirm_discard():
+            self._check_language()
+            return
+        save_language(code)
+        from .app import apply_language
+        apply_language(code)
+        new = MainWindow(self.library)
+        _windows.append(new)
+        if self.isMaximized():
+            new.showMaximized()
+        else:
+            new.setGeometry(self.geometry())
+            new.show()
+        for i in range(self.viewer_page.tabs.count()):
+            new.viewer_page.open(self.viewer_page.tabs.widget(i).path)
+        if self.editor_page.path and self.editor_page.doc:
+            new.editor_page.load(self.editor_page.path)
+        new.nav.setCurrentRow(self.nav.currentRow())
+        self.language_changed.emit(code)
+        self.close()
+        if self in _windows:
+            _windows.remove(self)
+        self.deleteLater()
+
+    def _check_language(self) -> None:
+        for action in self.language_actions.actions():
+            action.setChecked(action.data() == language())
 
     # --- Menus ---
     def _build_menus(self) -> None:
-        file_menu = self.menuBar().addMenu("&Fichier")
+        file_menu = self.menuBar().addMenu(tr("&Fichier"))
         for text, shortcut, slot in (
             ("Ouvrir un PDF…", QKeySequence.Open, self.open_file),
             ("Importer des PDF…", "Ctrl+I", self.import_files),
@@ -241,22 +315,37 @@ class MainWindow(QMainWindow):
             if text is None:
                 file_menu.addSeparator()
                 continue
-            act = QAction(text, self)
+            act = QAction(tr(text), self)
             if shortcut:
                 act.setShortcut(QKeySequence(shortcut))
             act.triggered.connect(slot)
             file_menu.addAction(act)
 
-        tools_menu = self.menuBar().addMenu("&Outils")
+        tools_menu = self.menuBar().addMenu(tr("&Outils"))
         for category, tools in registry.by_category().items():
-            sub = tools_menu.addMenu(category)
+            sub = tools_menu.addMenu(tr(category))
             for t in tools:
-                sub.addAction(t.name, lambda tid=t.id: self.open_tool(tid, self._context_files()))
+                sub.addAction(tr(t.name), lambda tid=t.id: self.open_tool(tid, self._context_files()))
 
-        help_menu = self.menuBar().addMenu("&Aide")
-        help_menu.addAction("Ouvrir le dossier de sortie par défaut", lambda: QDesktopServices.openUrl(
+        view_menu = self.menuBar().addMenu(tr("&Affichage"))
+        self.collapse_action = view_menu.addAction(tr("Réduire le menu"))
+        self.collapse_action.setCheckable(True)
+        self.collapse_action.setShortcut(QKeySequence("Ctrl+B"))
+        self.collapse_action.triggered.connect(lambda _checked: self.toggle_sidebar())
+        languages = view_menu.addMenu(tr("Langue"))
+        self.language_actions = QActionGroup(self)
+        for code, name in LANGUAGES.items():
+            action = languages.addAction(name)
+            action.setData(code)
+            action.setCheckable(True)
+            self.language_actions.addAction(action)
+            action.triggered.connect(lambda _checked, c=code: self.change_language(c))
+        self._check_language()
+
+        help_menu = self.menuBar().addMenu(tr("&Aide"))
+        help_menu.addAction(tr("Ouvrir le dossier de sortie par défaut"), lambda: QDesktopServices.openUrl(
             QUrl.fromLocalFile(str(self._output_dir()))))
-        help_menu.addAction("À propos", self.about)
+        help_menu.addAction(tr("À propos"), self.about)
 
     def _output_dir(self) -> Path:
         d = Path(self.library.repo.get_setting("output_dir") or default_output_dir())
@@ -303,7 +392,7 @@ class MainWindow(QMainWindow):
         return False
 
     def edit_file(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Modifier un PDF", "", "PDF (*.pdf)")
+        path, _ = QFileDialog.getOpenFileName(self, tr("Modifier un PDF"), "", tr("PDF (*.pdf)"))
         if path:
             self.edit_in_editor(path)
 
@@ -316,24 +405,24 @@ class MainWindow(QMainWindow):
         if self._reopen_in_viewer:
             self.viewer_page.open(path)
             self._reopen_in_viewer = None
-        self.statusBar().showMessage(f"Enregistré : {path}", 6000)
+        self.statusBar().showMessage(tr("Enregistré : {path}", path=path), 6000)
 
     def closeEvent(self, event) -> None:
         if not self.editor_page.confirm_discard():
             event.ignore()
             return
-        set_builtin_handler(None)
+        clear_builtin_handler(self.edit_in_editor)
         self.editor_page.close_document()
         super().closeEvent(event)
 
     def open_file(self) -> None:
-        paths, _ = QFileDialog.getOpenFileNames(self, "Ouvrir un PDF", "", "PDF (*.pdf)")
+        paths, _ = QFileDialog.getOpenFileNames(self, tr("Ouvrir un PDF"), "", tr("PDF (*.pdf)"))
         for p in paths:
             try:
                 doc = self.library.import_file(p)
                 self.library.open(doc.id)
             except Exception as exc:
-                dialogs.warning(self, "Ouvrir", str(exc))
+                dialogs.warning(self, tr("Ouvrir"), str(exc))
                 continue
             self.open_in_viewer(p)
         self.library_page.refresh()
@@ -357,21 +446,21 @@ class MainWindow(QMainWindow):
         self.library_page.reload_filters()
         self.library_page.refresh()
         if imported:
-            self.statusBar().showMessage(f"{len(imported)} fichier(s) ajouté(s) à la bibliothèque", 6000)
+            self.statusBar().showMessage(tr("{n} fichier(s) ajouté(s) à la bibliothèque", n=len(imported)), 6000)
 
     # --- Import ---
     def import_files(self) -> None:
-        paths, _ = QFileDialog.getOpenFileNames(self, "Importer des PDF", "", "PDF (*.pdf)")
+        paths, _ = QFileDialog.getOpenFileNames(self, tr("Importer des PDF"), "", tr("PDF (*.pdf)"))
         if paths:
             self.import_paths(paths)
 
     def import_folder(self) -> None:
-        folder = QFileDialog.getExistingDirectory(self, "Importer tous les PDF d'un dossier (sous-dossiers inclus)")
+        folder = QFileDialog.getExistingDirectory(self, tr("Importer tous les PDF d'un dossier (sous-dossiers inclus)"))
         if folder:
             self.import_paths([folder])
 
     def import_paths(self, paths: list[str]) -> None:
-        dlg = QProgressDialog("Import en cours…", "Annuler", 0, 1000, self)
+        dlg = QProgressDialog(tr("Import en cours…"), tr("Annuler"), 0, 1000, self)
         dlg.setWindowModality(Qt.WindowModal)
         dlg.setMinimumDuration(300)
 
@@ -396,16 +485,17 @@ class MainWindow(QMainWindow):
         dlg.close()
         self.library_page.reload_filters()
         self.library_page.refresh()
-        self.statusBar().showMessage(f"{len(imported)} document(s) importé(s)", 6000)
+        self.statusBar().showMessage(tr("{n} document(s) importé(s)", n=len(imported)), 6000)
         if errors:
-            dialogs.warning(self, "Import", f"{len(errors)} fichier(s) ignoré(s) :\n\n" + "\n".join(errors[:15]))
+            dialogs.warning(self, tr("Import"),
+                            tr("{n} fichier(s) ignoré(s) :", n=len(errors)) + "\n\n" + "\n".join(errors[:15]))
 
     def create_pdf(self) -> None:
-        pages, ok = QInputDialog.getInt(self, "Créer un PDF", "Nombre de pages vierges (A4) :", 1, 1, 500)
+        pages, ok = QInputDialog.getInt(self, tr("Créer un PDF"), tr("Nombre de pages vierges (A4) :"), 1, 1, 500)
         if not ok:
             return
-        path, _ = QFileDialog.getSaveFileName(self, "Enregistrer le nouveau PDF",
-                                              str(self._output_dir() / "nouveau.pdf"), "PDF (*.pdf)")
+        path, _ = QFileDialog.getSaveFileName(self, tr("Enregistrer le nouveau PDF"),
+                                              str(self._output_dir() / "nouveau.pdf"), tr("PDF (*.pdf)"))
         if path:
             doc = self.library.create_blank(path, pages)
             self.library_page.refresh()
@@ -413,46 +503,47 @@ class MainWindow(QMainWindow):
 
     # --- Catalogue ---
     def export_catalog(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, "Exporter le catalogue", "catalogue_pdf_tools.json",
-                                              "Catalogue (*.json)")
+        path, _ = QFileDialog.getSaveFileName(self, tr("Exporter le catalogue"), "catalogue_pdf_tools.json",
+                                              tr("Catalogue (*.json)"))
         if path:
             self.library.export_catalog(path)
-            self.statusBar().showMessage(f"Catalogue exporté : {path}", 6000)
+            self.statusBar().showMessage(tr("Catalogue exporté : {path}", path=path), 6000)
 
     def import_catalog(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Importer un catalogue", "", "Catalogue (*.json)")
+        path, _ = QFileDialog.getOpenFileName(self, tr("Importer un catalogue"), "", tr("Catalogue (*.json)"))
         if not path:
             return
         try:
             count, errors = self.library.import_catalog(path)
         except Exception as exc:
-            dialogs.warning(self, "Importer un catalogue", str(exc))
+            dialogs.warning(self, tr("Importer un catalogue"), str(exc))
             return
         self.library_page.reload_filters()
         self.library_page.refresh()
-        msg = f"{count} document(s) importé(s)."
+        msg = tr("{n} document(s) importé(s).", n=count)
         if errors:
-            msg += f"\n{len(errors)} introuvable(s) :\n" + "\n".join(errors[:10])
-        dialogs.information(self, "Importer un catalogue", msg)
+            msg += "\n" + tr("{n} introuvable(s) :", n=len(errors)) + "\n" + "\n".join(errors[:10])
+        dialogs.information(self, tr("Importer un catalogue"), msg)
 
     def check_missing(self) -> None:
         missing = self.library.missing()
         if not missing:
-            dialogs.information(self, "Vérification", "Tous les fichiers du catalogue sont présents.")
+            dialogs.information(self, tr("Vérification"), tr("Tous les fichiers du catalogue sont présents."))
             return
         if dialogs.question(
-                self, "Fichiers introuvables",
-                f"{len(missing)} fichier(s) introuvable(s) :\n\n" + "\n".join(d.path for d in missing[:15])
-                + "\n\nLes retirer du catalogue ?"):
+                self, tr("Fichiers introuvables"),
+                tr("{n} fichier(s) introuvable(s) :", n=len(missing)) + "\n\n"
+                + "\n".join(d.path for d in missing[:15]) + "\n\n" + tr("Les retirer du catalogue ?")):
             for d in missing:
                 self.library.delete(d.id)
             self.library_page.refresh()
 
     def about(self) -> None:
-        QMessageBox.about(self, "À propos",
-                          f"<h3>{APP_NAME} {__version__}</h3><p>Gestion complète des PDF, entièrement hors ligne.</p>"
-                          f"<p>{len(registry.all())} outils disponibles.<br>Moteurs : PyMuPDF, pikepdf, pyHanko, "
-                          "pdf2docx ; LibreOffice et Tesseract (optionnels).</p>")
+        QMessageBox.about(self, tr("À propos"),
+                          tr("<h3>{app} {version}</h3><p>Gestion complète des PDF, entièrement hors "
+                             "ligne.</p><p>{n} outils disponibles.<br>Moteurs : PyMuPDF, pikepdf, pyHanko, pdf2docx "
+                             "; LibreOffice et Tesseract (optionnels).</p>",
+                             app=APP_NAME, version=__version__, n=len(registry.all())))
 
     # --- Glisser-déposer ---
     def dragEnterEvent(self, event) -> None:

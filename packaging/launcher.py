@@ -28,6 +28,8 @@ if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "--cli":
         _attach_windows_console()
         from pdf_tools.cli import main as cli_main
+        from pdf_tools.i18n import DEFAULT, saved_language, set_language
+        set_language(saved_language() or DEFAULT)
         sys.exit(cli_main(sys.argv[2:]))
     from pdf_tools.ui.app import main
     sys.exit(main())

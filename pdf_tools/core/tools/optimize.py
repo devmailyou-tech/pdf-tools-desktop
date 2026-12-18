@@ -5,6 +5,7 @@ import pymupdf
 
 from ..pdfio import open_pdf
 from ..tool import OPTIMIZE, Param, ToolError, tool
+from ...i18n import number, tr
 
 LEVELS = {
     # niveau : (seuil DPI, DPI cible, qualité JPEG)
@@ -28,8 +29,8 @@ def _report(ctx, before: int, after_path) -> None:
 def _size(octets: int) -> str:
     ko = octets / 1024
     if ko >= 1024:
-        return f"{ko / 1024:.1f} Mo".replace(".", ",")
-    return f"{ko:.0f} Ko" if ko >= 10 else f"{ko:.1f} Ko".replace(".", ",")
+        return tr("{size} Mo", size=number(ko / 1024))
+    return tr("{size} Ko", size=number(ko, 0 if ko >= 10 else 1))
 
 
 @tool("compress", "Compresser le PDF", OPTIMIZE,
@@ -43,10 +44,10 @@ def compress(ctx, inputs, level, grayscale):
     threshold, target_dpi, quality = LEVELS[level]
     before = src.stat().st_size
     with open_pdf(src) as doc:
-        ctx.progress(0.2, "Recompression des images…")
+        ctx.progress(0.2, tr("Recompression des images…"))
         doc.rewrite_images(dpi_threshold=threshold, dpi_target=target_dpi, quality=quality,
                            set_to_gray=grayscale)
-        ctx.progress(0.6, "Optimisation des polices…")
+        ctx.progress(0.6, tr("Optimisation des polices…"))
         try:
             doc.subset_fonts()
         except Exception:
@@ -56,7 +57,7 @@ def compress(ctx, inputs, level, grayscale):
     if target.stat().st_size >= before:
         # Le fichier était déjà optimisé : on garde l'original plutôt qu'un fichier plus gros.
         target.write_bytes(src.read_bytes())
-        ctx.progress(1.0, "Le document était déjà optimisé ; aucune réduction possible.")
+        ctx.progress(1.0, tr("Le document était déjà optimisé ; aucune réduction possible."))
     else:
         _report(ctx, before, target)
     return [target]
@@ -73,7 +74,7 @@ def optimize_images(ctx, inputs, dpi, quality, grayscale):
     src = inputs[0]
     before = src.stat().st_size
     with open_pdf(src) as doc:
-        ctx.progress(0.3, "Traitement des images…")
+        ctx.progress(0.3, tr("Traitement des images…"))
         doc.rewrite_images(dpi_threshold=dpi + 1, dpi_target=dpi, quality=quality, set_to_gray=grayscale)
         target = ctx.output_path(src, f"images_{dpi}dpi")
         _save_optimized(doc, target)
@@ -119,7 +120,7 @@ def linearize(ctx, inputs):
 
     with open_pike(src) as pdf:
         if pdf.is_encrypted:
-            raise ToolError(f"{src.name} est protégé : déverrouillez-le d'abord.")
+            raise ToolError(tr("{name} est protégé : déverrouillez-le d'abord.", name=src.name))
         pdf.save(target, linearize=True, compress_streams=True,
                  object_stream_mode=pikepdf.ObjectStreamMode.generate)
     return [target]

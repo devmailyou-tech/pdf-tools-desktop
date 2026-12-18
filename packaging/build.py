@@ -30,6 +30,7 @@ args = [
     "--icon", str(PACK / "icon.ico"),
     "--add-data", f"{ROOT / 'pdf_tools' / 'ui' / 'icon.png'}{SEP}pdf_tools/ui",
     "--add-data", f"{ROOT / 'pdf_tools' / 'ui' / 'assets'}{SEP}pdf_tools/ui/assets",
+    "--add-data", f"{ROOT / 'pdf_tools' / 'locales'}{SEP}pdf_tools/locales",
     "--collect-all", "pymupdf",
     "--collect-all", "pdf2docx",
     "--collect-data", "pyhanko",

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from .tool import ToolError
+from ..i18n import tr
 
 
 def parse_pages(spec: str | None, page_count: int, *, allow_duplicates: bool = False) -> list[int]:
@@ -48,7 +49,7 @@ def parse_pages(spec: str | None, page_count: int, *, allow_duplicates: bool = F
         seen: set[int] = set()
         result = [i for i in result if not (i in seen or seen.add(i))]
     if not result:
-        raise ToolError(f"Aucune page sélectionnée par « {spec} ».")
+        raise ToolError(tr("Aucune page sélectionnée par « {spec} ».", spec=spec))
     return result
 
 
@@ -56,9 +57,10 @@ def _to_int(value: str, part: str) -> int:
     try:
         return int(value)
     except ValueError:
-        raise ToolError(f"Plage de pages invalide : « {part} ».") from None
+        raise ToolError(tr("Plage de pages invalide : « {part} ».", part=part)) from None
 
 
 def _check(n: int, page_count: int, part: str) -> None:
     if not 1 <= n <= page_count:
-        raise ToolError(f"Page {n} hors limites dans « {part} » (le document a {page_count} pages).")
+        raise ToolError(tr("Page {n} hors limites dans « {part} » (le document a {page_count} pages).",
+                           n=n, part=part, page_count=page_count))

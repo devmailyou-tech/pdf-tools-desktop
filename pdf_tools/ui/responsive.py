@@ -3,7 +3,9 @@ from __future__ import annotations
 
 from PySide6.QtCore import QPoint, QRect, QSize, Qt
 from PySide6.QtGui import QPainter
-from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QLabel, QLayout, QSizePolicy, QToolButton, QWidget
+from PySide6.QtWidgets import (
+    QAbstractButton, QHBoxLayout, QLabel, QLayout, QSizePolicy, QStyle, QToolButton, QWidget,
+)
 
 
 class FlowLayout(QLayout):
@@ -118,7 +120,9 @@ class ElidedLabel(QLabel):
             self.setToolTip(tip)
         painter = QPainter(self)
         painter.setPen(self.palette().color(self.foregroundRole()))
-        painter.drawText(self.contentsRect(), int(Qt.AlignLeft | Qt.AlignVCenter), text)
+        # Aligné au début de la ligne : à gauche, ou à droite quand l'interface se lit de droite à gauche.
+        align = QStyle.visualAlignment(self.layoutDirection(), Qt.AlignLeft | Qt.AlignVCenter)
+        painter.drawText(self.contentsRect(), int(align), text)
 
 
 def set_compact(buttons, compact: bool) -> None:

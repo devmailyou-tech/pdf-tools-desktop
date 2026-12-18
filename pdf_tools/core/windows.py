@@ -16,6 +16,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from .tool import ToolError
+from ..i18n import tr
 
 _PROLOGUE = "$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.Encoding]::UTF8;\n"
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -29,7 +30,7 @@ def _powershell(script: str, env: dict[str, str], timeout: float) -> str:
                           check=False, env={**os.environ, **env}, stdin=subprocess.DEVNULL,
                           creationflags=_NO_WINDOW)
     if proc.returncode:
-        raise ToolError((proc.stdout.strip().splitlines() or ["erreur inconnue de Windows"])[-1])
+        raise ToolError((proc.stdout.strip().splitlines() or [tr("erreur inconnue de Windows")])[-1])
     return proc.stdout
 
 
@@ -107,12 +108,12 @@ def office_to_pdf(src: Path, dst: Path, app: str, timeout: float) -> None:
                 if pid.isdigit():
                     subprocess.run(["taskkill", "/F", "/PID", pid], capture_output=True, check=False,
                                    creationflags=_NO_WINDOW)
-            raise ToolError(f"La conversion de {src.name} a dépassé {timeout:.0f} s.") from None
+            raise ToolError(tr("La conversion de {name} a dépassé {timeout:.0f} s.", name=src.name, timeout=timeout)) from None
         except ToolError as exc:
-            raise ToolError(f"{app} n'a pas pu convertir {src.name} (fichier endommagé, vide ou protégé par "
-                            f"mot de passe ?). Détail : {exc}") from None
+            raise ToolError(tr("{app} n'a pas pu convertir {name} (fichier endommagé, vide ou protégé par mot de "
+                               "passe ?). Détail : {exc}", app=app, name=src.name, exc=exc)) from None
     if not dst.exists():
-        raise ToolError(f"{app} n'a pas produit de PDF pour {src.name}.")
+        raise ToolError(tr("{app} n'a pas produit de PDF pour {name}.", app=app, name=src.name))
 
 
 # --------------------------------------------------------------------------------------------------
@@ -161,6 +162,6 @@ def ocr_image(image: Path, language: str, timeout: float = 120) -> list[dict]:
         output = _powershell(_OCR_SCRIPT, {"PDFTOOLS_SRC": str(image.resolve()), "PDFTOOLS_LANG": language}, timeout)
         return json.loads(output or "[]")
     except subprocess.TimeoutExpired:
-        raise ToolError(f"La reconnaissance de texte a dépassé {timeout:.0f} s.") from None
+        raise ToolError(tr("La reconnaissance de texte a dépassé {timeout:.0f} s.", timeout=timeout)) from None
     except (ToolError, ValueError) as exc:
-        raise ToolError(f"La reconnaissance de texte de Windows a échoué : {exc}") from None
+        raise ToolError(tr("La reconnaissance de texte de Windows a échoué : {exc}", exc=exc)) from None

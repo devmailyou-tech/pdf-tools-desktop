@@ -23,6 +23,7 @@ dependencies = { file = ["requirements.txt"] }
 include = ["pdf_tools*"]
 
 [tool.setuptools.package-data]
+"pdf_tools" = ["locales/*.json"]
 "pdf_tools.ui" = ["icon.png", "assets/*.png"]
 
 [tool.pytest.ini_options]

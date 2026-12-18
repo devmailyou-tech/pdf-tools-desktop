@@ -9,6 +9,7 @@ from typing import Any, Callable
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
 
 from ..core.tool import Cancelled, Tool, ToolContext, ToolError
+from ..i18n import tr
 
 
 class WorkerSignals(QObject):
@@ -41,7 +42,8 @@ class FunctionWorker(QRunnable):
         except ToolError as exc:
             self.signals.failed.emit(str(exc), False)
         except Exception as exc:  # erreur inattendue : message + détail technique
-            self.signals.failed.emit(f"Erreur inattendue : {exc}\n\n{traceback.format_exc(limit=4)}", False)
+            self.signals.failed.emit(tr("Erreur inattendue : {message}", message=exc) + "\n\n"
+                                     + traceback.format_exc(limit=4), False)
         else:
             self.signals.finished.emit(result)
 

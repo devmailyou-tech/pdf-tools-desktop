@@ -7,6 +7,7 @@ from pathlib import Path
 import pymupdf
 
 from .tool import ToolError
+from ..i18n import tr
 
 pymupdf.TOOLS.mupdf_display_errors(False)
 
@@ -31,25 +32,26 @@ def open_pdf(path: Path | str, password: str | None = None, *, need: str | None 
     try:
         doc = pymupdf.open(str(path))
     except Exception as exc:  # fichier corrompu, vide ou illisible
-        raise ToolError(f"Impossible d'ouvrir {name} : le fichier est vide, endommagé ou n'est pas un PDF.") from exc
+        raise ToolError(tr("Impossible d'ouvrir {name} : le fichier est vide, endommagé ou n'est pas un PDF.",
+                           name=name)) from exc
     try:
         if not doc.is_pdf:
-            raise ToolError(f"{name} n'est pas un PDF valide.")
+            raise ToolError(tr("{name} n'est pas un PDF valide.", name=name))
         if doc.needs_pass:
             if not password or not doc.authenticate(password):
-                raise ToolError(f"{name} est protégé par mot de passe. "
-                                "Utilisez d'abord l'outil « Déverrouiller le PDF ».")
+                raise ToolError(tr("{name} est protégé par mot de passe. Utilisez d'abord l'outil « Déverrouiller le "
+                                   "PDF ».", name=name))
         _check_permissions(doc, need, name)
         if doc.is_repaired:
             # Reconstruit une table des objets cohérente à partir de ce que MuPDF a pu récupérer.
             try:
                 rebuilt = pymupdf.open("pdf", doc.tobytes(garbage=3))
             except Exception as exc:
-                raise ToolError(f"{name} est trop endommagé pour être réparé.") from exc
+                raise ToolError(tr("{name} est trop endommagé pour être réparé.", name=name)) from exc
             doc.close()
             doc = rebuilt
             if doc.page_count == 0:
-                raise ToolError(f"{name} est endommagé : aucune page n'a pu être récupérée.")
+                raise ToolError(tr("{name} est endommagé : aucune page n'a pu être récupérée.", name=name))
         yield doc
     finally:
         doc.close()
@@ -58,11 +60,11 @@ def open_pdf(path: Path | str, password: str | None = None, *, need: str | None 
 def _check_permissions(doc: pymupdf.Document, need: str | None, name: str) -> None:
     perms = doc.permissions
     if need == MODIFY and not perms & pymupdf.PDF_PERM_MODIFY:
-        raise ToolError(f"{name} est protégé contre la modification par son propriétaire. "
-                        "Utilisez « Déverrouiller le PDF » avec le mot de passe propriétaire.")
+        raise ToolError(tr("{name} est protégé contre la modification par son propriétaire. Utilisez « Déverrouiller "
+                           "le PDF » avec le mot de passe propriétaire.", name=name))
     if need == COPY and not perms & pymupdf.PDF_PERM_COPY:
-        raise ToolError(f"{name} interdit l'extraction de son contenu (restriction du propriétaire). "
-                        "Utilisez « Déverrouiller le PDF » avec le mot de passe propriétaire.")
+        raise ToolError(tr("{name} interdit l'extraction de son contenu (restriction du propriétaire). Utilisez « "
+                           "Déverrouiller le PDF » avec le mot de passe propriétaire.", name=name))
 
 
 @contextmanager
@@ -74,10 +76,11 @@ def open_pike(path: Path | str, password: str = ""):
     try:
         pdf = pikepdf.open(path, password=password or "")
     except pikepdf.PasswordError:
-        raise ToolError("Mot de passe incorrect." if password else
-                        f"{name} est protégé par mot de passe.") from None
+        raise ToolError(tr("Mot de passe incorrect.") if password else
+                        tr("{name} est protégé par mot de passe.", name=name)) from None
     except Exception as exc:
-        raise ToolError(f"Impossible d'ouvrir {name} : le fichier est vide, endommagé ou n'est pas un PDF.") from exc
+        raise ToolError(tr("Impossible d'ouvrir {name} : le fichier est vide, endommagé ou n'est pas un PDF.",
+                           name=name)) from exc
     try:
         yield pdf
     finally:
@@ -86,7 +89,7 @@ def open_pike(path: Path | str, password: str = ""):
 
 def save_pdf(doc: pymupdf.Document, path: Path, *, compact: bool = True) -> Path:
     if doc.page_count == 0:
-        raise ToolError("Le document résultant ne contient aucune page.")
+        raise ToolError(tr("Le document résultant ne contient aucune page."))
     if compact:
         doc.save(str(path), garbage=3, deflate=True)
     else:
@@ -114,11 +117,12 @@ def check_image_size(path: Path) -> None:
         with Image.open(path) as im:
             w, h = im.size
     except Image.DecompressionBombError:
-        raise ToolError(f"{Path(path).name} est trop grande (image démesurée refusée par sécurité).") from None
+        raise ToolError(tr("{name} est trop grande (image démesurée refusée par sécurité).", name=Path(path).name)) from None
     except Exception as exc:
-        raise ToolError(f"Image illisible : {Path(path).name}") from exc
+        raise ToolError(tr("Image illisible : {name}", name=Path(path).name)) from exc
     if w * h > MAX_IMAGE_PIXELS:
-        raise ToolError(f"{Path(path).name} est trop grande ({w}×{h} px, maximum {MAX_IMAGE_PIXELS // 1_000_000} Mpx).")
+        raise ToolError(tr("{name} est trop grande ({w}×{h} px, maximum {v} Mpx).",
+                           name=Path(path).name, w=w, h=h, v=MAX_IMAGE_PIXELS // 1_000_000))
 
 
 def hex_to_rgb(value: str | None, default=(0, 0, 0)) -> tuple[float, float, float]:
@@ -131,4 +135,4 @@ def hex_to_rgb(value: str | None, default=(0, 0, 0)) -> tuple[float, float, floa
     try:
         return tuple(int(v[i:i + 2], 16) / 255 for i in (0, 2, 4))  # type: ignore[return-value]
     except ValueError:
-        raise ToolError(f"Couleur invalide : {value}") from None
+        raise ToolError(tr("Couleur invalide : {value}", value=value)) from None

@@ -14,6 +14,7 @@ from ..core.tool import Tool
 from .icons import tool_badge
 from .responsive import FlowLayout
 from .theme import CATEGORY_COLORS
+from ..i18n import tr
 
 # Mots que l'on tape spontanément et qui ne figurent pas dans le nom ni la description de l'outil.
 SYNONYMS = {
@@ -36,17 +37,20 @@ class ToolCard(QToolButton):
     def __init__(self, tool: Tool) -> None:
         super().__init__()
         self.tool = tool
-        self.keywords = fold(f"{tool.name} {tool.description} {tool.id} {tool.category} {SYNONYMS.get(tool.id, '')}")
+        # Mots du nom, de la description et de la catégorie dans la langue affichée et en français.
+        words = (tool.name, tool.description, tool.category, SYNONYMS.get(tool.id, ""))
+        self.keywords = fold(" ".join((tool.id, *words, *(tr(w) for w in words if w))))
         self.setObjectName("ToolCard")
-        self.setAccessibleName(tool.name)
+        self.setAccessibleName(tr(tool.name))
         pastille = QLabel(self)
         pastille.setPixmap(tool_badge(tool.id, tool.category, 38))
-        name = QLabel(tool.name, self)
+        name = QLabel(tr(tool.name), self)
         name.setStyleSheet("background:transparent; font-weight:700; font-size:10.5pt")
         name.setWordWrap(True)
-        desc = tool.description if len(tool.description) < 80 else tool.description[:77].rsplit(" ", 1)[0] + "…"
+        description = tr(tool.description)
+        desc = description if len(description) < 80 else description[:77].rsplit(" ", 1)[0] + "…"
         missing = tool.missing()
-        text = QLabel(f"Nécessite {missing}" if missing else desc, self)
+        text = QLabel(tr("Nécessite {program}", program=tr(missing)) if missing else desc, self)
         text.setStyleSheet(f"background:transparent; color:{'#B45309' if missing else '#6B7280'}; font-size:8.5pt")
         text.setWordWrap(True)
         pastille.setStyleSheet("background:transparent")
@@ -62,7 +66,7 @@ class ToolCard(QToolButton):
         layout.setSpacing(12)
         layout.addWidget(pastille, 0, Qt.AlignTop)
         layout.addLayout(texts, 1)
-        self.setToolTip(tool.description)
+        self.setToolTip(description)
         self.setMinimumSize(QSize(230, 98))
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setCursor(Qt.PointingHandCursor)
@@ -76,10 +80,10 @@ class ToolsPage(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 16, 20, 16)
         layout.setSpacing(10)
-        title = QLabel("Tous les outils PDF")
+        title = QLabel(tr("Tous les outils PDF"))
         title.setObjectName("PageTitle")
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Que voulez-vous faire ? Ex. : fusionner, Word, mot de passe…")
+        self.search.setPlaceholderText(tr("Que voulez-vous faire ? Ex. : fusionner, Word, mot de passe…"))
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(lambda _text: self._filter())
         self.search.returnPressed.connect(self._open_first)
@@ -91,7 +95,7 @@ class ToolsPage(QWidget):
         flow = FlowLayout(chips, spacing=6)
         self.chips = QButtonGroup(self)
         for category in ("", *groups):
-            chip = QPushButton(category or "Tous")
+            chip = QPushButton(tr(category or "Tous"))
             chip.setObjectName("Chip")
             chip.setCheckable(True)
             chip.setChecked(not category)
@@ -106,7 +110,7 @@ class ToolsPage(QWidget):
         self.grid_layout.setContentsMargins(0, 0, 8, 0)
         self.sections: list[tuple[QLabel, list[ToolCard], QWidget]] = []
         for category, tools in groups.items():
-            header = QLabel(category)
+            header = QLabel(tr(category))
             header.setObjectName("SectionTitle")
             header.setProperty("category", category)
             header.setStyleSheet(f"color:{CATEGORY_COLORS.get(category)}; font-size:12pt")
@@ -176,7 +180,9 @@ class ToolsPage(QWidget):
         found = bool(self.visible_cards())
         self.empty.setVisible(not found)
         if not found:
-            where = f" dans « {category} »" if category else ""
-            self.empty.setText(f"Aucun outil ne correspond à « {self.search.text().strip()} »{where}.\n"
-                               "Essayez un autre mot, ou choisissez « Tous ».")
+            query = self.search.text().strip()
+            message = (tr("Aucun outil ne correspond à « {query} » dans « {category} ».", query=query,
+                          category=tr(category)) if category
+                       else tr("Aucun outil ne correspond à « {query} ».", query=query))
+            self.empty.setText(message + "\n" + tr("Essayez un autre mot, ou choisissez « Tous »."))
         self.scroll.verticalScrollBar().setValue(0)

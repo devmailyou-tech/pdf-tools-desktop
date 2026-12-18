@@ -17,6 +17,7 @@ import pymupdf
 from ..core.tool import ToolError, unique_path
 from ..data.database import connect
 from ..data.repository import Document, Repository
+from ..i18n import tr
 
 MAX_INDEXED_CHARS = 500_000
 
@@ -50,7 +51,7 @@ def read_pdf_info(path: Path) -> tuple[dict, str]:
                         break
                 text = "\n".join(parts)[:MAX_INDEXED_CHARS]
     except Exception as exc:
-        raise ToolError(f"{path.name} n'est pas un PDF lisible : {exc}") from exc
+        raise ToolError(tr("{name} n'est pas un PDF lisible : {exc}", name=path.name, exc=exc)) from exc
     return info, text
 
 
@@ -62,9 +63,9 @@ class Library:
     def import_file(self, path: Path | str, *, tags: Iterable[str] = (), category_id: int | None = None) -> Document:
         path = Path(path).resolve()
         if path.suffix.lower() != ".pdf":
-            raise ToolError(f"{path.name} n'est pas un fichier PDF.")
+            raise ToolError(tr("{name} n'est pas un fichier PDF.", name=path.name))
         if not path.exists():
-            raise ToolError(f"Fichier introuvable : {path}")
+            raise ToolError(tr("Fichier introuvable : {path}", path=path))
         info, text = read_pdf_info(path)
         existing = self.repo.get_by_path(str(path))
         if existing:
@@ -116,10 +117,10 @@ class Library:
     def open(self, doc_id: int) -> Document:
         doc = self.repo.get(doc_id)
         if not doc:
-            raise ToolError("Document introuvable dans la bibliothèque.")
+            raise ToolError(tr("Document introuvable dans la bibliothèque."))
         if not Path(doc.path).exists():
-            raise ToolError(f"Le fichier n'existe plus à l'emplacement {doc.path}. "
-                            "Utilisez « Localiser » ou retirez-le du catalogue.")
+            raise ToolError(tr("Le fichier n'existe plus à l'emplacement {path}. Utilisez « Localiser » ou "
+                               "retirez-le du catalogue.", path=doc.path))
         self.repo.touch_opened(doc_id)
         return self.repo.get(doc_id)
 
@@ -131,9 +132,9 @@ class Library:
         doc = self._require(doc_id)
         new_name = new_name.strip()
         if not new_name:
-            raise ToolError("Le nom ne peut pas être vide.")
+            raise ToolError(tr("Le nom ne peut pas être vide."))
         if any(c in new_name for c in '\\/:*?"<>|'):
-            raise ToolError('Le nom ne doit pas contenir les caractères \\ / : * ? " < > |')
+            raise ToolError(tr("Le nom ne doit pas contenir les caractères \\ / : * ? \" < > |"))
         if not new_name.lower().endswith(".pdf"):
             new_name += ".pdf"
         src = Path(doc.path)
@@ -141,7 +142,7 @@ class Library:
         if target == src:
             return doc
         if target.exists() and target.resolve() != src.resolve():
-            raise ToolError(f"Un fichier « {new_name} » existe déjà dans ce dossier.")
+            raise ToolError(tr("Un fichier « {new_name} » existe déjà dans ce dossier.", new_name=new_name))
         src.rename(target)
         return self.repo.update(doc_id, path=str(target.resolve()), name=new_name)
 
@@ -221,9 +222,9 @@ class Library:
         try:
             data = json.loads(Path(source).read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
-            raise ToolError(f"Catalogue illisible : {exc}") from exc
+            raise ToolError(tr("Catalogue illisible : {exc}", exc=exc)) from exc
         if data.get("format") != "pdf-tools-catalog":
-            raise ToolError("Ce fichier n'est pas un catalogue PDF Tools Desktop.")
+            raise ToolError(tr("Ce fichier n'est pas un catalogue PDF Tools Desktop."))
         cat_ids = {c["name"]: self.repo.add_category(c["name"], c.get("color", "#4C6EF5"))
                    for c in data.get("categories", [])}
         count, errors = 0, []
@@ -240,7 +241,7 @@ class Library:
     def _require(self, doc_id: int) -> Document:
         doc = self.repo.get(doc_id)
         if not doc:
-            raise ToolError("Document introuvable dans la bibliothèque.")
+            raise ToolError(tr("Document introuvable dans la bibliothèque."))
         if not Path(doc.path).exists():
-            raise ToolError(f"Fichier introuvable : {doc.path}")
+            raise ToolError(tr("Fichier introuvable : {path}", path=doc.path))
         return doc

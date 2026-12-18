@@ -13,6 +13,7 @@ from typing import Callable
 from PySide6.QtCore import QProcess, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QFileDialog, QMessageBox
+from ..i18n import tr
 
 EDITOR_SETTING = "pdf_editor"
 EDIT_AFTER_SAVE_SETTING = "edit_after_save"
@@ -26,6 +27,12 @@ def set_builtin_handler(handler: Callable[[Path], bool] | None) -> None:
     """Enregistré par la fenêtre principale : ouvre un fichier dans l'éditeur intégré."""
     global _builtin_handler
     _builtin_handler = handler
+
+
+def clear_builtin_handler(handler: Callable[[Path], bool]) -> None:
+    """Retire `handler` s'il est toujours celui en place (une fenêtre plus récente a pu le remplacer)."""
+    if _builtin_handler == handler:
+        set_builtin_handler(None)
 
 
 def configured_editor(repo) -> Path | None:
@@ -52,7 +59,7 @@ def editor_label(repo) -> str:
     mode = editor_mode(repo)
     if mode == "program":
         return configured_editor(repo).stem
-    return "application PDF par défaut" if mode == SYSTEM else "éditeur intégré"
+    return tr("application PDF par défaut") if mode == SYSTEM else tr("éditeur intégré")
 
 
 def _start(editor: Path, path: Path) -> bool:
@@ -84,13 +91,13 @@ def open_in_editor(paths: list[Path], repo) -> list[str]:
 
 def choose_editor(repo, parent=None) -> bool:
     """Laisse l'utilisateur choisir l'éditeur PDF. Renvoie True si le réglage a changé."""
-    box = QMessageBox(QMessageBox.Question, "Éditeur PDF",
-                      f"Éditeur actuel : {editor_label(repo)}.\n\n"
-                      "Quel éditeur utiliser pour modifier les PDF ?", parent=parent)
-    builtin = box.addButton("Éditeur intégré", QMessageBox.AcceptRole)
-    pick = box.addButton("Autre programme…", QMessageBox.ActionRole)
-    system = box.addButton("Application par défaut", QMessageBox.ResetRole)
-    box.addButton("Annuler", QMessageBox.RejectRole)
+    box = QMessageBox(QMessageBox.Question, tr("Éditeur PDF"),
+                      tr("Éditeur actuel : {editor_label}.\n\nQuel éditeur utiliser pour modifier les PDF ?",
+                         editor_label=editor_label(repo)), parent=parent)
+    builtin = box.addButton(tr("Éditeur intégré"), QMessageBox.AcceptRole)
+    pick = box.addButton(tr("Autre programme…"), QMessageBox.ActionRole)
+    system = box.addButton(tr("Application par défaut"), QMessageBox.ResetRole)
+    box.addButton(tr("Annuler"), QMessageBox.RejectRole)
     box.exec()
     clicked = box.clickedButton()
     if clicked is builtin:
@@ -102,12 +109,12 @@ def choose_editor(repo, parent=None) -> bool:
     if clicked is not pick:
         return False
     if sys.platform.startswith("win"):
-        start, filt = r"C:\Program Files", "Programmes (*.exe)"
+        start, filt = r"C:\Program Files", tr("Programmes (*.exe)")
     elif sys.platform == "darwin":
-        start, filt = "/Applications", "Applications (*.app);;Tous les fichiers (*)"
+        start, filt = "/Applications", tr("Applications (*.app)") + ";;" + tr("Tous les fichiers (*)")
     else:
-        start, filt = "/usr/bin", "Tous les fichiers (*)"
-    path, _ = QFileDialog.getOpenFileName(parent, "Choisir l'éditeur PDF", start, filt)
+        start, filt = "/usr/bin", tr("Tous les fichiers (*)")
+    path, _ = QFileDialog.getOpenFileName(parent, tr("Choisir l'éditeur PDF"), start, filt)
     if not path:
         return False
     repo.set_setting(EDITOR_SETTING, str(Path(path)))

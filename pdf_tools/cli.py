@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 
 from .core import ToolError, registry
+from .i18n import DEFAULT, saved_language, set_language, tr
 
 
 def _parse_value(raw: str):
@@ -25,12 +26,14 @@ def _parse_value(raw: str):
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="pdf-tools-cli", description="PDF Tools Desktop — ligne de commande")
+    if argv is None:  # lancé depuis la ligne de commande : langue choisie dans l'application
+        set_language(saved_language() or DEFAULT)
+    parser = argparse.ArgumentParser(prog="pdf-tools-cli", description=tr("PDF Tools Desktop — ligne de commande"))
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("list", help="liste les outils disponibles")
-    info = sub.add_parser("info", help="détaille les paramètres d'un outil")
+    sub.add_parser("list", help=tr("liste les outils disponibles"))
+    info = sub.add_parser("info", help=tr("détaille les paramètres d'un outil"))
     info.add_argument("tool")
-    run = sub.add_parser("run", help="exécute un outil")
+    run = sub.add_parser("run", help=tr("exécute un outil"))
     run.add_argument("tool")
     run.add_argument("files", nargs="*", type=Path)
     run.add_argument("-o", "--output", type=Path, default=Path.cwd())
@@ -40,22 +43,24 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "list":
             for category, tools in registry.by_category().items():
-                print(f"\n{category}")
+                print(f"\n{tr(category)}")
                 for t in tools:
-                    print(f"  {t.id:<20} {t.name}")
+                    print(f"  {t.id:<20} {tr(t.name)}")
             return 0
         tool = registry.get(args.tool)
         if args.command == "info":
-            print(f"{tool.name} ({tool.id}) — {tool.category}\n{tool.description}\n")
-            print(f"Entrées : {', '.join(tool.accepts)} ({'plusieurs fichiers traités ensemble' if tool.input_mode == 'multi' else 'traitement par lots'})")
-            for p in tool.params:
-                extra = f" choix: {' | '.join(p.choices)}" if p.choices else ""
-                print(f"  {p.name:<20} {p.kind:<8} défaut={p.default!r}{extra}\n      {p.label}")
+            print(f"{tr(tool.name)} ({tool.id}) — {tr(tool.category)}\n{tr(tool.description)}\n")
+            mode = tr("plusieurs fichiers traités ensemble") if tool.input_mode == "multi" else tr("traitement par lots")
+            print(tr("Entrées : {formats} ({mode})", formats=", ".join(tool.accepts), mode=mode))
+            for p in tool.params:  # les valeurs des choix restent celles à taper : elles ne sont pas traduites
+                extra = " " + tr("choix : {values}", values=" | ".join(p.choices)) if p.choices else ""
+                default = tr("défaut={value}", value=repr(p.default))
+                print(f"  {p.name:<20} {p.kind:<8} {default}{extra}\n      {tr(p.label)}")
             return 0
         params = {}
         for item in args.param:
             if "=" not in item:
-                parser.error(f"paramètre invalide : {item} (attendu NOM=VALEUR)")
+                parser.error(tr("paramètre invalide : {item} (attendu NOM=VALEUR)", item=item))
             key, value = item.split("=", 1)
             params[key] = _parse_value(value)
         from .core.tool import ToolContext
@@ -67,12 +72,12 @@ def main(argv: list[str] | None = None) -> int:
         outputs = tool.run(args.files, args.output, params, ctx)
         print(file=sys.stderr)
         for warning in ctx.warnings:
-            print(f"Avertissement : {warning}", file=sys.stderr)
+            print(tr("Avertissement : {message}", message=warning), file=sys.stderr)
         for path in outputs:
             print(path)
         return 0
     except ToolError as exc:
-        print(f"\nErreur : {exc}", file=sys.stderr)
+        print("\n" + tr("Erreur : {message}", message=exc), file=sys.stderr)
         return 1
 
 

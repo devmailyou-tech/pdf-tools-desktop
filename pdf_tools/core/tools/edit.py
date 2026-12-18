@@ -18,6 +18,7 @@ from ..pdfio import hex_to_rgb, open_pdf, save_pdf
 from ..textdraw import TextPen
 from ..tool import EDIT, IMAGE_EXT, Param, ToolError, tool
 from .organize import PAGES_HELP
+from ...i18n import tr
 
 POSITIONS = ("Haut gauche", "Haut centre", "Haut droite",
              "Centre",
@@ -100,12 +101,12 @@ def place_image(page: pymupdf.Page, image: PreparedImage, position: str, width: 
       ])
 def add_image(ctx, inputs, image, pages, position, width, x, y, opacity):
     if Path(image).suffix.lower() not in IMAGE_EXT:
-        raise ToolError("Le fichier choisi n'est pas une image prise en charge.")
+        raise ToolError(tr("Le fichier choisi n'est pas une image prise en charge."))
     picture = load_image(image, opacity=opacity)
     with open_pdf(inputs[0]) as doc:
         targets = parse_pages(pages, doc.page_count)
         for i, page_index in enumerate(targets):
-            ctx.step(i, len(targets), f"Page {page_index + 1}")
+            ctx.step(i, len(targets), tr("Page {v}", v=page_index + 1))
             place_image(doc[page_index], picture, position, width, x, y)
         return [save_pdf(doc, ctx.output_path(inputs[0], "image"))]
 
@@ -122,12 +123,12 @@ def add_image(ctx, inputs, image, pages, position, width, x, y, opacity):
       ])
 def watermark(ctx, inputs, text, image, pages, fontsize, angle, color, opacity):
     if not text and not image:
-        raise ToolError("Indiquez un texte ou une image de filigrane.")
+        raise ToolError(tr("Indiquez un texte ou une image de filigrane."))
     picture = load_image(image, opacity=opacity) if image else None
     with open_pdf(inputs[0]) as doc:
         targets = parse_pages(pages, doc.page_count)
         for i, page_index in enumerate(targets):
-            ctx.step(i, len(targets), f"Page {page_index + 1}")
+            ctx.step(i, len(targets), tr("Page {v}", v=page_index + 1))
             page = doc[page_index]
             if picture:
                 place_image(page, picture, "Centre", min(page.rect.width * 0.6, page.rect.height * 0.8 / picture.ratio), 0, 0)
@@ -178,10 +179,11 @@ def page_numbers(ctx, inputs, template, position, start, pages, fontsize, color,
         try:
             labels = [template.format(n=start + k, total=total, date=today) for k in range(len(targets))]
         except (KeyError, IndexError, ValueError, AttributeError) as exc:
-            raise ToolError(f"Format de numérotation invalide : {exc}. Variables possibles : {{n}}, {{total}}, {{date}}.") from None
+            raise ToolError(tr("Format de numérotation invalide : {exc}. Variables possibles : {{n}}, {{total}}, "
+                               "{{date}}.", exc=exc)) from None
         pen = TextPen("".join(labels), fontsize, color=hex_to_rgb(color))
         for k, (page_index, label) in enumerate(zip(targets, labels)):
-            ctx.step(k, len(targets), f"Page {page_index + 1}")
+            ctx.step(k, len(targets), tr("Page {v}", v=page_index + 1))
             page = doc[page_index]
             pen.write(page, anchor_point(page.rect, position, *pen.size(label), margin), label)
         return [save_pdf(doc, ctx.output_path(inputs[0], "numerote"))]
@@ -216,8 +218,8 @@ def highlight(ctx, inputs, query, style, color, comment, pages):
             annot.update()
             count += len(quads)
         if not count:
-            raise ToolError(f"« {query} » n'a pas été trouvé dans le document.")
-        ctx.progress(1, f"{count} occurrence(s) annotée(s)")
+            raise ToolError(tr("« {query} » n'a pas été trouvé dans le document.", query=query))
+        ctx.progress(1, tr("{count} occurrence(s) annotée(s)", count=count))
         return [save_pdf(doc, ctx.output_path(inputs[0], "annote"))]
 
 
@@ -234,7 +236,7 @@ def highlight(ctx, inputs, query, style, color, comment, pages):
 def add_note(ctx, inputs, text, page, kind, position, x, y, author):
     with open_pdf(inputs[0]) as doc:
         if page > doc.page_count:
-            raise ToolError(f"Le document n'a que {doc.page_count} pages.")
+            raise ToolError(tr("Le document n'a que {page_count} pages.", page_count=doc.page_count))
         p = doc[page - 1]
         if kind.startswith("Note"):
             pt = anchor_point(p.rect, position, 24, 24, 24, x, y) * p.derotation_matrix
@@ -265,7 +267,7 @@ def crop(ctx, inputs, top, bottom, left, right, pages):
             r = page.rect
             visual = pymupdf.Rect(r.x0 + left * MM, r.y0 + top * MM, r.x1 - right * MM, r.y1 - bottom * MM)
             if visual.is_empty or visual.width < 10 or visual.height < 10:
-                raise ToolError(f"Les marges sont trop grandes pour la page {page_index + 1}.")
+                raise ToolError(tr("Les marges sont trop grandes pour la page {v}.", v=page_index + 1))
             unrotated = visual_rect_to_page(page, visual)
             # La page peut déjà être recadrée : on repart du coin de son cadre actuel.
             page.set_cropbox(unrotated + (page.cropbox.x0, page.cropbox.y0) * 2)
